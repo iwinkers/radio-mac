@@ -317,14 +317,24 @@ final class RadioStore: ObservableObject {
     Array(stations.suffix(count))
     }
 
-    /// 发现页「正在直播」：当前有节目正在播出的电台。
+    /// 发现页「正在直播」：当前有节目正在播出的电台，按当前节目开播时间由近到远（刚开播在前）。
     func liveNowStations() -> [RadioStation] {
-        stations.filter { currentNext(for: $0).cur != nil }
+        stations.compactMap { s -> (RadioStation, Date)? in
+            guard let start = currentNext(for: s).cur?.start else { return nil }
+            return (s, start)
+        }
+        .sorted { $0.1 > $1.1 }
+        .map { $0.0 }
     }
 
-    /// 发现页「即将播出」：当前之后还有节目的电台。
+    /// 发现页「即将播出」：当前之后还有节目的电台，按下一档开播时间由早到晚（马上开播在前）。
     func upcomingStations() -> [RadioStation] {
-        stations.filter { currentNext(for: $0).next != nil }
+        stations.compactMap { s -> (RadioStation, Date)? in
+            guard let start = currentNext(for: s).next?.start else { return nil }
+            return (s, start)
+        }
+        .sorted { $0.1 < $1.1 }
+        .map { $0.0 }
     }
 
     // MARK: 节目单
