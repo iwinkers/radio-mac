@@ -86,7 +86,7 @@ struct RootView: View {
     private var detailView: some View {
         if isSearching {
             StationListView(stations: visibleStations)
-                .navigationTitle(listTitle)
+                .navigationTitle("")
                 .overlay {
                     if visibleStations.isEmpty {
                         ContentUnavailableView {
@@ -405,6 +405,7 @@ struct DiscoverTabView: View {
             .padding(.top, 14)
             .padding(.bottom, 28)
         }
+        .navigationTitle("")
     }
 
     private var freshSection: some View {
@@ -535,7 +536,7 @@ struct RadioTabView: View {
                 StationListView(stations: store.filteredStations())
             }
         }
-        .navigationTitle("广播")
+        .navigationTitle("")
     }
 
     private var chips: some View {
@@ -601,7 +602,7 @@ struct LibraryTabView: View {
             }
             .padding(16)
         }
-        .navigationTitle("资料库")
+        .navigationTitle("")
         .sheet(item: $editTarget) { sub in
             SubscriptionSettingsSheet(sub: sub)
         }
