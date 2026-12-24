@@ -98,7 +98,7 @@ struct RootView: View {
                 }
         } else {
             switch currentTab {
-            case .discover: DiscoverTabView()
+            case .discover: DiscoverTabView(selection: $selected)
             case .radio: RadioTabView()
             case .library: LibraryTabView()
             }
@@ -341,39 +341,173 @@ struct StationRows: View {
     }
 }
 
-// MARK: - 发现页（按分类浏览）
+// MARK: - 发现页（复刻 COOL Radio 版式）
 
 struct DiscoverTabView: View {
     @EnvironmentObject private var store: RadioStore
-    @State private var expanded: Set<String> = []
+    @EnvironmentObject private var player: PlayerManager
+    @Binding var selection: SidebarTab?
+
+    private let tilePalette: [Color] = [
+        Color(red: 0.13, green: 0.13, blue: 0.13),
+        Color(red: 0.48, green: 0.18, blue: 0.24),
+        Color(red: 0.29, green: 0.39, blue: 0.79),
+        Color(red: 0.66, green: 0.78, blue: 0.24),
+        Color(red: 0.49, green: 0.61, blue: 0.45),
+        Color(red: 0.71, green: 0.34, blue: 0.25),
+        Color(red: 0.78, green: 0.31, blue: 0.45),
+        Color(red: 0.36, green: 0.45, blue: 0.62),
+    ]
+
+    private let liveLimit = 24
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
-                ForEach(store.grouped(store.stations), id: \.name) { group in
-                    DisclosureGroup(isExpanded: Binding(
-                        get: { expanded.contains(group.name) },
-                        set: { on in
-                            if on { expanded.insert(group.name) } else { expanded.remove(group.name) }
-                        })) {
-                        LazyVStack(spacing: 0) {
-                            StationRows(items: group.items)
-                        }
-                        .background(Color(.controlBackgroundColor))
-                        .cornerRadius(14)
-                        .padding(.top, 4)
-                    } label: {
-                        HStack {
-                            Text(group.name)
-                            Spacer()
-                            Text("\(group.items.count)").foregroundStyle(.secondary)
+            LazyVStack(alignment: .leading, spacing: 30) {
+                freshSection
+                liveSection
+                if !store.upcomingStations().isEmpty {
+                    upcomingSection
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+            .padding(.bottom, 28)
+        }
+        .navigationTitle("发现")
+    }
+
+    private var freshSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: "新鲜上线", showsChevron: true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 18) {
+                    ForEach(Array(store.discoverGroups().enumerated()), id: \.element.name) { idx, group in
+                        GenreTile(
+                            name: group.name,
+                            color: tilePalette[idx % tilePalette.count]
+                        ) {
+                            store.activeFilter = "group:\(group.name)"
+                            selection = .radio
                         }
                     }
                 }
+                .padding(.horizontal, 2)
             }
-            .padding(16)
         }
-        .navigationTitle("发现")
+    }
+
+    private var liveSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: "正在直播")
+            let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
+            LazyVGrid(columns: columns, spacing: 16) {
+                ForEach(Array(store.stations.prefix(liveLimit))) { station in
+                    StationCard(station: station, playing: player.current?.id == station.id)
+                }
+            }
+        }
+    }
+
+    private var upcomingSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: "即将播出")
+            let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
+            LazyVGrid(columns: columns, spacing: 16) {
+                ForEach(store.upcomingStations()) { station in
+                    StationCard(station: station, playing: player.current?.id == station.id)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 发现页子视图
+
+struct SectionHeader: View {
+    let title: String
+    var showsChevron: Bool = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 19, weight: .bold))
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct GenreTile: View {
+    let name: String
+    let color: Color
+    let onTap: () -> Void
+
+    private var initial: String {
+        if name.hasPrefix("中国·") { return String(name.dropFirst(3).prefix(1)) }
+        return String(name.prefix(1))
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(color)
+                    .frame(width: 148, height: 148)
+                    .overlay {
+                        Text(initial)
+                            .font(.system(size: 52, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                Text(name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .frame(width: 148)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct StationCard: View {
+    @EnvironmentObject private var player: PlayerManager
+    let station: RadioStation
+    let playing: Bool
+
+    private var subtitle: String {
+        station.group.isEmpty ? station.tags : station.group
+    }
+
+    var body: some View {
+        Button(action: { player.play(station) }) {
+            VStack(spacing: 10) {
+                LogoView(url: station.logo, size: 116, showsBackground: false)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(station.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(playing ? Color.accentColor : .primary)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(12)
+            .background(Color(.controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(.quaternary, lineWidth: 0.8)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -672,11 +806,12 @@ struct StationRow: View {
 struct LogoView: View {
     let url: String
     var size: CGFloat = 46
+    var showsBackground: Bool = true
     @State private var image: NSImage?
 
     var body: some View {
         RoundedRectangle(cornerRadius: 12)
-            .fill(Color.secondary.opacity(0.15))
+            .fill(showsBackground ? Color.secondary.opacity(0.15) : Color.clear)
             .frame(width: size, height: size)
             .overlay {
                 if let image {

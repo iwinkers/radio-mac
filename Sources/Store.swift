@@ -210,6 +210,8 @@ final class RadioStore: ObservableObject {
             if activeFilter != "all" {
                 if activeFilter == "fav" {
                     guard favs.contains(s.id) else { return false }
+                } else if activeFilter.hasPrefix("group:") {
+                    guard s.group == String(activeFilter.dropFirst(6)) else { return false }
                 } else {
                     guard s.subId == activeFilter else { return false }
                 }
@@ -242,6 +244,18 @@ final class RadioStore: ObservableObject {
             map[g, default: []].append(s)
         }
         return order.map { ($0, map[$0] ?? []) }
+    }
+
+    // MARK: 发现页
+
+    /// 发现页「新鲜上线」分组：按电台数取前若干组。
+    func discoverGroups() -> [(name: String, count: Int)] {
+        grouped(stations).prefix(8).map { ($0.name, $0.items.count) }
+    }
+
+    /// 发现页「即将播出」：当前之后还有节目的电台。
+    func upcomingStations() -> [RadioStation] {
+        stations.filter { currentNext(for: $0).next != nil }
     }
 
     // MARK: 节目单

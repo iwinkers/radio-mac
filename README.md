@@ -66,4 +66,4 @@ Info.plist
 
 ## 版本
 
-当前 1.6（build 10）。
+当前 1.7（build 11）。
