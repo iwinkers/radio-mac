@@ -254,8 +254,7 @@ struct BrandHeader: View {
         switch cloudSync.state {
         case .syncing: return "arrow.triangle.2.circlepath"
         case .error: return "exclamationmark.icloud"
-        case .unavailable: return "cloud"
-        default: return "cloud.fill"
+        default: return "cloud"
         }
     }
 
