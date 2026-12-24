@@ -14,6 +14,11 @@ final class RadioStore: ObservableObject {
     @Published var lastMessage: String?
 
     let dbURL: URL
+    let cloud = CloudSync.shared
+
+    private var pushTask: Task<Void, Never>?
+    private var remoteMtime: Date?
+    private var pollTimer: Timer?
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -21,6 +26,8 @@ final class RadioStore: ObservableObject {
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         dbURL = base.appendingPathComponent("radio.json")
         load()
+        mergeFromCloud()
+        startCloudPolling()
     }
 
     // MARK: 持久化
@@ -46,6 +53,60 @@ final class RadioStore: ObservableObject {
         let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), epg: epg)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: dbURL)
+        scheduleCloudPush()
+    }
+
+    // MARK: iCloud 同步
+
+    /// 合并云端快照到本地：收藏取并集，订阅按 URL 去重合并。
+    private func mergeFromCloud() {
+        guard let remote = cloud.pull() else {
+            if !cloud.isAvailable { cloud.state = .unavailable }
+            return
+        }
+        remoteMtime = cloud.remoteModificationDate()
+        favs.formUnion(remote.favs)
+        subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
+        refreshLogoCache()
+        save()
+    }
+
+    /// 防抖推送本地收藏与订阅源到 iCloud Drive。
+    private func scheduleCloudPush() {
+        pushTask?.cancel()
+        pushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.cloud.push(subs: self.subs, favs: self.favs)
+            self.remoteMtime = self.cloud.remoteModificationDate()
+        }
+    }
+
+    /// 轮询云端文件修改时间，其他设备更新后自动拉取合并。
+    private func startCloudPolling() {
+        remoteMtime = cloud.remoteModificationDate()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                let m = self.cloud.remoteModificationDate()
+                if m != self.remoteMtime {
+                    self.remoteMtime = m
+                    self.mergeFromCloud()
+                }
+            }
+        }
+    }
+
+    /// 手动立即双向同步。
+    func syncNow() {
+        cloud.state = .syncing
+        cloud.push(subs: subs, favs: favs)
+        if let remote = cloud.pull() {
+            favs.formUnion(remote.favs)
+            subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
+            refreshLogoCache()
+            save()
+        }
     }
 
     // MARK: 网络

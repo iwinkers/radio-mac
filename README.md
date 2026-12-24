@@ -16,6 +16,7 @@
 - **节目单（EPG）**：解析 XMLTV / JSON，显示当前与接下来节目；源不可用时不影响列表播放
 - **菜单栏**：常驻原生收音机图标，菜单含当前电台、暂停 / 继续、停止、刷新全部订阅、打开主窗口、退出；关闭主窗口后应用仍驻留菜单栏
 - **台标缓存**：内存 NSCache + 本地磁盘两级缓存；启动 / 刷新后后台批量预取台标，电台移除后同步清理不再被引用的磁盘缓存
+- **iCloud 同步**：收藏与订阅源写入 iCloud Drive 的 `少年先生的电台/sync.json`，由系统云盘在多台 Mac 间自动同步；收藏取并集，订阅按地址去重合并；资料库页可查看同步状态并手动同步。电台列表与节目单属可重新拉取的缓存，不纳入同步
 - **深浅色双外观图标**：`AppIcon.icon` 为 Icon Composer 分层格式，浅色 / 深色两套互斥显示，跟随系统外观自动切换
 
 ## 系统要求
@@ -47,6 +48,8 @@ open "/Applications/少年先生的电台.app"
 
 台标磁盘缓存目录：`~/Library/Application Support/电台/logos/`。
 
+iCloud 同步快照（收藏 + 订阅源）：`iCloud Drive/少年先生的电台/sync.json`。
+
 ## 目录结构
 
 ```
@@ -58,6 +61,7 @@ Sources/
   Player.swift     AVPlayer 播放控制
   StatusBar.swift  菜单栏常驻项
   LogoCache.swift  台标内存 + 磁盘两级缓存
+  Sync.swift      iCloud Drive 同步快照与合并
   Views.swift      侧边栏、列表、播放栏等界面
 AppIcon.icon/      Icon Composer 图标工程（icon.json + 浅色/深色 PNG）
 build.sh
@@ -66,4 +70,4 @@ Info.plist
 
 ## 版本
 
-当前 1.7（build 11）。
+当前 1.8（build 12）。
