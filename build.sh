@@ -18,10 +18,10 @@ swiftc -O -parse-as-library \
 echo "▸ 编译图标（Icon Composer 文档，浅色/深色两套外观）"
 DEV="/Applications/Xcode.app/Contents/Developer"
 CAROUT="build/caricon"
-rm -rf "${CAROUT}" && mkdir -p "${CAROUT}"
+rm -rf "${CAROUT}" && mkdir -p "${CAROUT}" && touch "${CAROUT}/p.plist"
 "$DEV/usr/bin/actool" "$(pwd)/AppIcon.icon" --compile "$(pwd)/${CAROUT}" \
   --output-format human-readable-text --notices --warnings --errors \
-  --output-partial-info-plist "${CAROUT}/p.plist" \
+  --output-partial-info-plist "$(pwd)/${CAROUT}/p.plist" \
   --app-icon AppIcon --include-all-app-icons \
   --enable-on-demand-resources NO --development-region zh \
   --target-device mac --minimum-deployment-target 15.0 --platform macosx

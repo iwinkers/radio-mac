@@ -56,7 +56,7 @@ final class LogoCache {
             completion(img)
             return
         }
-        session.dataTask(with: url) { data, _, _ in
+        session.dataTask(with: RadioHTTP.request(for: url)) { data, _, _ in
             guard let data, let img = NSImage(data: data) else {
                 DispatchQueue.main.async { completion(nil) }
                 return
@@ -75,7 +75,7 @@ final class LogoCache {
             for key in keys {
                 guard let url = URL(string: key) else { continue }
                 semaphore.wait()
-                self.session.dataTask(with: url) { data, _, _ in
+                self.session.dataTask(with: RadioHTTP.request(for: url)) { data, _, _ in
                     defer { semaphore.signal() }
                     guard let data, NSImage(data: data) != nil else { return }
                     try? data.write(to: self.fileURL(for: key))

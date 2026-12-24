@@ -70,4 +70,4 @@ Info.plist
 
 ## 版本
 
-当前 1.9（build 13）。
+当前 1.9.1（build 14）。

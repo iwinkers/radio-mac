@@ -201,11 +201,27 @@ enum ListParser {
             }
             return ""
         }
-        var url = pick(["url","url_resolved","stream","src","source","url_stream","tvg-url"])
+        var url = pick(["url","url_resolved","stream","src","source","url_stream","tvg-url","stream_url"])
         if url.isEmpty, let streams = dict["streams"] as? [String], let first = streams.first {
             url = first
         }
+        // 分号分隔的多备用流，取第一段可用地址
+        if !url.isEmpty {
+            let parts = url.components(separatedBy: ";")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            url = parts.first ?? url
+        }
         if url.isEmpty { return nil }
+
+        let country = pick(["country","country_name"])
+        let location = pick(["location","region","area"])
+        let category = pick(["category","group","group-title","group_title","category_name","genre"])
+        let group: String
+        if !country.isEmpty, !location.isEmpty { group = "\(country)·\(location)" }
+        else if !location.isEmpty { group = location }
+        else if !country.isEmpty { group = country }
+        else { group = category }
 
         var programs: [ProgramItem] = []
         if let epg = dict["epg"] as? [String: Any], let arr = epg["programs"] as? [[String: Any]] {
@@ -214,7 +230,12 @@ enum ListParser {
             programs = arr.map { program(from: $0) }
         }
 
-        let tvgId = pick(["stationuuid","tvg-id","tvg_id","id","uuid","channel_id"])
+        let tvgId = pick(["stationuuid","tvg-id","tvg_id","id","uuid","channel_id","sid"])
+        let extRaw = pick(["stream_exts","ext","extension"])
+        let codec = pick(["kind","codec","format"]).isEmpty
+            ? extRaw.components(separatedBy: ";").first?.trimmingCharacters(in: .whitespaces) ?? ""
+            : pick(["kind","codec","format"])
+        let tags = country.isEmpty ? pick(["source","tags","genre","type"]) : country
         return RadioStation(
             id: tvgId.isEmpty ? "\(subId)#\(index)#\(url)" : tvgId,
             subId: subId, tvgId: tvgId,
@@ -222,9 +243,9 @@ enum ListParser {
                   pick(["name","title","channel","tvg-name","station_name"]),
             url: url,
             logo: pick(["logo","favicon","tvg-logo","image","icon"]),
-            group: pick(["category","group","group-title","group_title","category_name"]),
-            tags: pick(["source","tags","genre","type"]),
-            codec: pick(["kind","codec","format"]),
+            group: group,
+            tags: tags,
+            codec: codec,
             bitrate: pick(["bitrate","bitrate_kbps","kbps","rate"]),
             homepage: pick(["homepage","homepage_url","website"]),
             programs: programs)
@@ -246,15 +267,19 @@ enum ListParser {
         guard let data = text.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) else { return ([], "") }
         var defaultEpg = ""
-        if let d = root as? [String: Any],
-           let epg = d["epg"] as? [String: Any] {
-            defaultEpg = epg["source"] as? String ?? epg["file"] as? String ?? ""
+        if let d = root as? [String: Any] {
+            if let epgStr = d["epg"] as? String, !epgStr.isEmpty {
+                defaultEpg = epgStr
+            } else if let epg = d["epg"] as? [String: Any] {
+                defaultEpg = epg["source"] as? String ?? epg["file"] as? String ?? ""
+            }
         }
         var arr: [Any]?
         if let a = root as? [Any] { arr = a }
         else if let d = root as? [String: Any] {
             arr = (d["channels"] as? [Any]) ?? (d["stations"] as? [Any]) ??
-                  (d["list"] as? [Any]) ?? (d["result"] as? [String: Any])?["channels"] as? [Any]
+                  (d["list"] as? [Any]) ?? (d["data"] as? [Any]) ??
+                  (d["result"] as? [String: Any])?["channels"] as? [Any]
         }
         var stations: [RadioStation] = []
         if let arr {

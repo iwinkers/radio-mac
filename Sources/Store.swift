@@ -113,7 +113,8 @@ final class RadioStore: ObservableObject {
 
     private func fetchText(_ urlString: String) async throws -> String {
         guard let url = URL(string: urlString) else { throw RadioError.invalidURL }
-        let (data, resp) = try await URLSession.shared.data(from: url)
+        let request = RadioHTTP.request(for: url)
+        let (data, resp) = try await URLSession.shared.data(for: request)
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw RadioError.http(http.statusCode)
         }
