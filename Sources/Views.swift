@@ -348,24 +348,13 @@ struct DiscoverTabView: View {
     @EnvironmentObject private var player: PlayerManager
     @Binding var selection: SidebarTab?
 
-    private let tilePalette: [Color] = [
-        Color(red: 0.13, green: 0.13, blue: 0.13),
-        Color(red: 0.48, green: 0.18, blue: 0.24),
-        Color(red: 0.29, green: 0.39, blue: 0.79),
-        Color(red: 0.66, green: 0.78, blue: 0.24),
-        Color(red: 0.49, green: 0.61, blue: 0.45),
-        Color(red: 0.71, green: 0.34, blue: 0.25),
-        Color(red: 0.78, green: 0.31, blue: 0.45),
-        Color(red: 0.36, green: 0.45, blue: 0.62),
-    ]
-
-    private let liveLimit = 24
-
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
                 freshSection
-                liveSection
+                if !store.liveNowStations().isEmpty {
+                    liveSection
+                }
                 if !store.upcomingStations().isEmpty {
                     upcomingSection
                 }
@@ -381,15 +370,10 @@ struct DiscoverTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "新鲜上线", showsChevron: true)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 18) {
-                    ForEach(Array(store.discoverGroups().enumerated()), id: \.element.name) { idx, group in
-                        GenreTile(
-                            name: group.name,
-                            color: tilePalette[idx % tilePalette.count]
-                        ) {
-                            store.activeFilter = "group:\(group.name)"
-                            selection = .radio
-                        }
+                HStack(spacing: 16) {
+                    ForEach(store.latestStations(12)) { station in
+                        StationCard(station: station, playing: player.current?.id == station.id)
+                            .frame(width: 150)
                     }
                 }
                 .padding(.horizontal, 2)
@@ -402,8 +386,10 @@ struct DiscoverTabView: View {
             SectionHeader(title: "正在直播")
             let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
             LazyVGrid(columns: columns, spacing: 16) {
-                ForEach(Array(store.stations.prefix(liveLimit))) { station in
-                    StationCard(station: station, playing: player.current?.id == station.id)
+                ForEach(store.liveNowStations()) { station in
+                    let prog = store.currentNext(for: station)
+                    StationCard(station: station, playing: player.current?.id == station.id,
+                                subtitle: prog.cur?.title)
                 }
             }
         }
@@ -415,7 +401,9 @@ struct DiscoverTabView: View {
             let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(store.upcomingStations()) { station in
-                    StationCard(station: station, playing: player.current?.id == station.id)
+                    let prog = store.currentNext(for: station)
+                    StationCard(station: station, playing: player.current?.id == station.id,
+                                subtitle: prog.next?.title)
                 }
             }
         }
@@ -441,44 +429,20 @@ struct SectionHeader: View {
     }
 }
 
-struct GenreTile: View {
-    let name: String
-    let color: Color
-    let onTap: () -> Void
-
-    private var initial: String {
-        if name.hasPrefix("中国·") { return String(name.dropFirst(3).prefix(1)) }
-        return String(name.prefix(1))
-    }
-
-    var body: some View {
-        Button(action: onTap) {
-            VStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(color)
-                    .frame(width: 148, height: 148)
-                    .overlay {
-                        Text(initial)
-                            .font(.system(size: 52, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                Text(name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
-                    .frame(width: 148)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 struct StationCard: View {
     @EnvironmentObject private var player: PlayerManager
     let station: RadioStation
     let playing: Bool
+    /// 外部指定的副标题（如正在播/即将播节目名）；为空时回退到分类。
+    var subtitle: String?
 
-    private var subtitle: String {
+    private var fallback: String {
         station.group.isEmpty ? station.tags : station.group
+    }
+
+    private var shownSubtitle: String? {
+        if let s = subtitle, !s.trimmingCharacters(in: .whitespaces).isEmpty { return s }
+        return fallback.isEmpty ? nil : fallback
     }
 
     var body: some View {
@@ -490,8 +454,8 @@ struct StationCard: View {
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                         .foregroundStyle(playing ? Color.accentColor : .primary)
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
+                    if let shownSubtitle {
+                        Text(shownSubtitle)
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

@@ -312,9 +312,14 @@ final class RadioStore: ObservableObject {
 
     // MARK: 发现页
 
-    /// 发现页「新鲜上线」分组：按电台数取前若干组。
-    func discoverGroups() -> [(name: String, count: Int)] {
-        grouped(stations).prefix(8).map { ($0.name, $0.items.count) }
+    /// 发现页「新鲜上线」：最新加入的一批电台（数组末尾为后导入）。
+    func latestStations(_ count: Int = 12) -> [RadioStation] {
+    Array(stations.suffix(count))
+    }
+
+    /// 发现页「正在直播」：当前有节目正在播出的电台。
+    func liveNowStations() -> [RadioStation] {
+        stations.filter { currentNext(for: $0).cur != nil }
     }
 
     /// 发现页「即将播出」：当前之后还有节目的电台。
