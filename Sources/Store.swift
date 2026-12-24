@@ -1,0 +1,299 @@
+import Foundation
+
+@MainActor
+final class RadioStore: ObservableObject {
+    static let shared = RadioStore()
+
+    @Published var subs: [Subscription] = []
+    @Published var stations: [RadioStation] = []
+    @Published var favs: Set<String> = []
+    @Published var epg: EPGStore = EPGStore(byId: [:], byName: [:])
+    @Published var activeFilter: String = "all"
+    @Published var search = ""
+    @Published var isBusy = false
+    @Published var lastMessage: String?
+
+    let dbURL: URL
+
+    private init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let base = support.appendingPathComponent("电台", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        dbURL = base.appendingPathComponent("radio.json")
+        load()
+    }
+
+    // MARK: 持久化
+
+    private func load() {
+        guard let data = try? Data(contentsOf: dbURL),
+              let snap = try? JSONDecoder().decode(RadioSnapshot.self, from: data) else { return }
+        subs = snap.subs
+        stations = snap.stations
+        favs = Set(snap.favs)
+        epg = snap.epg
+        refreshLogoCache()
+    }
+
+    /// 后台预取当前所有台标，并清理已不再被引用的台标缓存。
+    private func refreshLogoCache() {
+        let urls = stations.map { $0.logo }
+        LogoCache.shared.prefetch(urls)
+        LogoCache.shared.sync(keeping: urls)
+    }
+
+    private func save() {
+        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), epg: epg)
+        guard let data = try? JSONEncoder().encode(snap) else { return }
+        try? data.write(to: dbURL)
+    }
+
+    // MARK: 网络
+
+    private func fetchText(_ urlString: String) async throws -> String {
+        guard let url = URL(string: urlString) else { throw RadioError.invalidURL }
+        let (data, resp) = try await URLSession.shared.data(from: url)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw RadioError.http(http.statusCode)
+        }
+        guard let text = String(data: data, encoding: .utf8) else { throw RadioError.decode }
+        return text
+    }
+
+    // MARK: 订阅操作
+
+    func addSubscription(url: String, name: String, epgUrl: String) async {
+        guard URL(string: url) != nil else { lastMessage = "请输入有效的 http(s) 链接"; return }
+        let sub = Subscription(
+            id: UUID().uuidString, url: url,
+            name: name.trimmingCharacters(in: .whitespaces).isEmpty ? hostName(url) : name.trimmingCharacters(in: .whitespaces),
+            epgUrl: epgUrl.trimmingCharacters(in: .whitespaces),
+            addedAt: Date(), lastRefresh: nil, status: "loading", error: "")
+        subs.append(sub)
+        save()
+        await refreshSub(sub)
+    }
+
+    func refreshSub(_ sub: Subscription) async {
+        guard let idx = subs.firstIndex(where: { $0.id == sub.id }) else { return }
+        subs[idx].status = "loading"; subs[idx].error = ""
+        isBusy = true
+        do {
+            let text = try await fetchText(sub.url)
+            let parsed = try await Task.detached {
+                ListParser.parse(text: text, url: sub.url, subId: sub.id)
+            }.value
+            if parsed.stations.isEmpty { throw RadioError.empty }
+
+            stations.removeAll { $0.subId == sub.id }
+            stations.append(contentsOf: parsed.stations)
+            refreshLogoCache()
+
+            let epgTarget = sub.epgUrl.isEmpty ? parsed.defaultEpg : sub.epgUrl
+            if !epgTarget.isEmpty {
+                do {
+                    let epgText = try await fetchText(epgTarget)
+                    let fresh = EPGParser.parse(text: epgText)
+                    mergeEPG(fresh)
+                } catch {
+                    // 节目单失败不阻断电台列表
+                }
+            }
+            subs[idx].lastRefresh = Date()
+            subs[idx].status = "ok"
+            lastMessage = "「\(subs[idx].name)」更新完成，共 \(parsed.stations.count) 个电台"
+        } catch {
+            subs[idx].status = "error"
+            subs[idx].error = error.localizedDescription
+            lastMessage = "订阅失败：\(error.localizedDescription)"
+        }
+        isBusy = false
+        save()
+    }
+
+    func refreshAll() async {
+        for sub in subs { await refreshSub(sub) }
+    }
+
+    // MARK: 本地文件导入
+
+    func addLocalSubscription(fileURL: URL, name: String, epgUrl: String) async {
+        let subId = UUID().uuidString
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        let displayName = trimmedName.isEmpty
+            ? fileURL.deletingPathExtension().lastPathComponent : trimmedName
+        let sub = Subscription(
+            id: subId, url: fileURL.absoluteString, name: displayName,
+            epgUrl: epgUrl.trimmingCharacters(in: .whitespaces),
+            addedAt: Date(), lastRefresh: nil, status: "loading", error: "")
+        subs.append(sub)
+        save()
+
+        // 后台读取并解析文件，避免大清单阻塞主线程
+        let parsed: (stations: [RadioStation], defaultEpg: String)
+        do {
+            parsed = try await Task.detached {
+                let text = try String(contentsOf: fileURL, encoding: .utf8)
+                return ListParser.parse(text: text, url: fileURL.absoluteString, subId: subId)
+            }.value
+        } catch {
+            if let idx = subs.firstIndex(where: { $0.id == subId }) {
+                subs[idx].status = "error"
+                subs[idx].error = error.localizedDescription
+                lastMessage = "导入失败：\(error.localizedDescription)"
+            }
+            save()
+            return
+        }
+
+        do {
+            if parsed.stations.isEmpty { throw RadioError.empty }
+
+            stations.removeAll { $0.subId == subId }
+            stations.append(contentsOf: parsed.stations)
+            refreshLogoCache()
+
+            let epgTarget = sub.epgUrl.isEmpty ? parsed.defaultEpg : sub.epgUrl
+            if !epgTarget.isEmpty {
+                do {
+                    let epgText = try await fetchText(epgTarget)
+                    mergeEPG(EPGParser.parse(text: epgText))
+                } catch {
+                    // 节目单失败不阻断电台列表
+                }
+            }
+            if let idx = subs.firstIndex(where: { $0.id == subId }) {
+                subs[idx].lastRefresh = Date()
+                subs[idx].status = "ok"
+                lastMessage = "「\(subs[idx].name)」导入完成，共 \(parsed.stations.count) 个电台"
+            }
+        } catch {
+            if let idx = subs.firstIndex(where: { $0.id == subId }) {
+                subs[idx].status = "error"
+                subs[idx].error = error.localizedDescription
+                lastMessage = "导入失败：\(error.localizedDescription)"
+            }
+        }
+        save()
+    }
+
+    func removeSub(_ sub: Subscription) {
+        subs.removeAll { $0.id == sub.id }
+        stations.removeAll { $0.subId == sub.id }
+        save()
+        refreshLogoCache()
+    }
+
+    func renameSub(_ sub: Subscription, name: String) {
+        guard let idx = subs.firstIndex(where: { $0.id == sub.id }) else { return }
+        subs[idx].name = name.trimmingCharacters(in: .whitespaces)
+        save()
+    }
+
+    private func mergeEPG(_ fresh: EPGStore) {
+        epg.byId.merge(fresh.byId) { _, new in new }
+        epg.byName.merge(fresh.byName) { _, new in new }
+    }
+
+    // MARK: 收藏
+
+    func toggleFav(_ station: RadioStation) {
+        if favs.contains(station.id) { favs.remove(station.id) } else { favs.insert(station.id) }
+        save()
+    }
+
+    // MARK: 查询
+
+    func filteredStations() -> [RadioStation] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return stations.filter { s in
+            if activeFilter != "all" {
+                if activeFilter == "fav" {
+                    guard favs.contains(s.id) else { return false }
+                } else {
+                    guard s.subId == activeFilter else { return false }
+                }
+            }
+            guard q.isEmpty else {
+                return (s.name + " " + s.group + " " + s.tags).lowercased().contains(q)
+            }
+            return true
+        }
+    }
+
+    func stations(matching query: String) -> [RadioStation] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return [] }
+        return stations.filter {
+            ($0.name + " " + $0.group + " " + $0.tags).lowercased().contains(q)
+        }
+    }
+
+    var favStations: [RadioStation] {
+        stations.filter { favs.contains($0.id) }
+    }
+
+    func grouped(_ list: [RadioStation]) -> [(name: String, items: [RadioStation])] {
+        var order: [String] = []
+        var map: [String: [RadioStation]] = [:]
+        for s in list {
+            let g = s.group.isEmpty ? "其它" : s.group
+            if map[g] == nil { order.append(g) }
+            map[g, default: []].append(s)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    // MARK: 节目单
+
+    private func resolve(_ programs: [ProgramItem]) -> [ProgramItem] {
+        let base = Date()
+        return programs.map { p in
+            let (sd, ed) = TimeParse.date(startRaw: p.startRaw, stopRaw: p.stopRaw, base: base)
+            return ProgramItem(start: sd ?? p.start, stop: ed ?? p.stop, title: p.title,
+                               startRaw: p.startRaw, stopRaw: p.stopRaw)
+        }
+    }
+
+    func programs(for station: RadioStation) -> [ProgramItem] {
+        var list = resolve(station.programs)
+        if let ext = epg.byId[station.tvgId] { list.append(contentsOf: resolve(ext)) }
+        else if let ext = epg.byName[EPGParser.normalizeName(station.name)] { list.append(contentsOf: resolve(ext)) }
+        list.sort { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
+        return list
+    }
+
+    func currentNext(for station: RadioStation) -> (cur: ProgramItem?, next: ProgramItem?) {
+        let list = programs(for: station)
+        let now = Date()
+        var cur: ProgramItem?
+        var next: ProgramItem?
+        for p in list {
+            if let start = p.start, start <= now {
+                if let stop = p.stop, stop > now { cur = p }
+            } else if next == nil, let start = p.start, start > now {
+                next = p
+            }
+        }
+        return (cur, next)
+    }
+
+    private func hostName(_ url: String) -> String {
+        URL(string: url)?.host ?? "未命名订阅"
+    }
+}
+
+enum RadioError: LocalizedError {
+    case invalidURL
+    case http(Int)
+    case decode
+    case empty
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "链接格式不正确"
+        case .http(let c): return "网络请求失败（HTTP \(c)）"
+        case .decode: return "内容无法识别"
+        case .empty: return "未能从链接解析出电台"
+        }
+    }
+}

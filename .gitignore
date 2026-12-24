@@ -1,0 +1,16 @@
+# 构建产物
+build/
+*.app/
+*.dmg
+releases/
+
+# 编译生成的图标资源
+AppIcon.icon/Assets.car
+AppIcon.icon/AppIcon.icns
+
+# 系统与编辑器
+.DS_Store
+*.swp
+
+# 本地使用说明（README 已涵盖，不入库）
+使用说明.txt

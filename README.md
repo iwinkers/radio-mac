@@ -1,0 +1,69 @@
+# 少年先生的电台 · Radio
+
+原生 macOS 订阅式网络收音机。应用不内置任何电台源，所有电台均来自用户订阅的链接；支持 M3U / M3U8 / PLS / XSPF / ASX / JSON 列表、EPG 节目单、收藏、菜单栏常驻与台标两级缓存。
+
+## 功能
+
+- **订阅方式**
+  - 从链接订阅：粘贴电台列表 URL，支持 M3U / M3U8 / PLS / XSPF / ASX / JSON；可另填节目单（XMLTV / JSON）地址
+  - 导入本地列表：选择本地列表文件直接解析，名称与节目单可选
+- **浏览与检索**
+  - 搜索：在全部电台中按名称、分类、标签检索
+  - 发现：按国家 / 地区分组浏览
+  - 广播：已订阅电台，顶部筛选条在全部 / 各订阅 / 收藏之间切换
+  - 资料库：收藏电台与订阅源管理（刷新、重命名、删除订阅源）
+- **播放**：AVPlayer 播放普通音频流与 HLS（`.m3u8`），http / https 均可；暂停 / 继续、音量、收藏当前电台
+- **节目单（EPG）**：解析 XMLTV / JSON，显示当前与接下来节目；源不可用时不影响列表播放
+- **菜单栏**：常驻原生收音机图标，菜单含当前电台、暂停 / 继续、停止、刷新全部订阅、打开主窗口、退出；关闭主窗口后应用仍驻留菜单栏
+- **台标缓存**：内存 NSCache + 本地磁盘两级缓存；启动 / 刷新后后台批量预取台标，电台移除后同步清理不再被引用的磁盘缓存
+- **深浅色双外观图标**：`AppIcon.icon` 为 Icon Composer 分层格式，浅色 / 深色两套互斥显示，跟随系统外观自动切换
+
+## 系统要求
+
+macOS 15.0 及以上（Apple Silicon，arm64）。
+
+## 构建
+
+```bash
+./build.sh
+```
+
+构建步骤：`swiftc -O` 编译 `Sources/*.swift` → `actool` 编译图标工程（Assets.car / icns）→ 组装 App 包 → ad-hoc 签名与校验。
+
+安装：
+
+```bash
+cp -R "build/少年先生的电台.app" /Applications/
+open "/Applications/少年先生的电台.app"
+```
+
+## 数据位置
+
+订阅、电台、收藏与节目单保存在：
+
+```
+~/Library/Application Support/电台/radio.json
+```
+
+台标磁盘缓存目录：`~/Library/Application Support/电台/logos/`。
+
+## 目录结构
+
+```
+Sources/
+  App.swift        入口、菜单命令、主窗口
+  Models.swift     电台 / 订阅源 / 节目单 / 持久化快照模型
+  Parser.swift     列表解析（M3U/PLS/XSPF/ASX/JSON）与 EPG 解析
+  Store.swift      订阅、收藏、检索、分组、缓存同步
+  Player.swift     AVPlayer 播放控制
+  StatusBar.swift  菜单栏常驻项
+  LogoCache.swift  台标内存 + 磁盘两级缓存
+  Views.swift      侧边栏、列表、播放栏等界面
+AppIcon.icon/      Icon Composer 图标工程（icon.json + 浅色/深色 PNG）
+build.sh
+Info.plist
+```
+
+## 版本
+
+当前 1.6（build 10）。

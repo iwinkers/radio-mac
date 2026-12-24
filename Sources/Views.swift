@@ -1,0 +1,868 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+// MARK: - 侧边栏导航
+
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case discover, radio, library
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .discover: "发现"
+        case .radio: "广播"
+        case .library: "资料库"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .discover: "globe"
+        case .radio: "dot.radiowaves.left.and.right"
+        case .library: "list.star"
+        }
+    }
+}
+
+// MARK: - 根视图
+
+struct RootView: View {
+    @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
+    @State private var selected: SidebarTab? = .radio
+    @State private var search = ""
+    @State private var showAdd = false
+    @State private var showImport = false
+
+    private var trimmedSearch: String {
+        search.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var isSearching: Bool { !trimmedSearch.isEmpty }
+
+    private var currentTab: SidebarTab { selected ?? .radio }
+
+    private var visibleStations: [RadioStation] {
+        if isSearching { return store.stations(matching: trimmedSearch) }
+        switch currentTab {
+        case .discover: return store.stations
+        case .radio: return store.filteredStations()
+        case .library: return store.favStations
+        }
+    }
+
+    private var listTitle: String {
+        if isSearching { return "搜索“\(trimmedSearch)”" }
+        return currentTab.title
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            NavigationSplitView {
+                SidebarView(selection: $selected, search: $search)
+                    .navigationSplitViewColumnWidth(246)
+            } detail: {
+                detailView
+            }
+            if player.current != nil {
+                PlayerBar()
+            }
+        }
+        .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
+        .sheet(isPresented: $showImport) { ImportLocalSheet() }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { showImport = true } label: {
+                    Label("导入本地", systemImage: "folder")
+                }
+                Button { showAdd = true } label: {
+                    Label("添加", systemImage: "plus")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailView: some View {
+        if isSearching {
+            StationListView(stations: visibleStations)
+                .navigationTitle(listTitle)
+                .overlay {
+                    if visibleStations.isEmpty {
+                        ContentUnavailableView {
+                            Label("没有匹配的电台", systemImage: "dot.radiowaves.left.and.right")
+                        } description: {
+                            Text("换个关键词，按名称、分类或标签再试试。")
+                        }
+                    }
+                }
+        } else {
+            switch currentTab {
+            case .discover: DiscoverTabView()
+            case .radio: RadioTabView()
+            case .library: LibraryTabView()
+            }
+        }
+    }
+}
+
+// MARK: - 侧边栏
+
+struct SidebarView: View {
+    @EnvironmentObject private var store: RadioStore
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Binding var selection: SidebarTab?
+    @Binding var search: String
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        List(selection: $selection) {
+            ForEach(SidebarTab.allCases) { tab in
+                SidebarRow(
+                    symbol: tab.icon,
+                    title: tab.title,
+                    count: count(for: tab),
+                    isHighlighted: selection == tab,
+                    isWindowKey: controlActiveState == .key
+                )
+                .tag(tab)
+            }
+        }
+        .listStyle(.sidebar)
+        .contentMargins(.top, 2, for: .scrollContent)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                BrandHeader()
+                searchField
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func count(for tab: SidebarTab) -> Int {
+        switch tab {
+        case .discover: return store.stations.count
+        case .radio: return store.stations.count
+        case .library: return store.favs.count
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("搜索电台、分类或标签", text: $search)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .focused($searchFocused)
+            if !search.isEmpty {
+                Button {
+                    search = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .modifier(GlassCapsule())
+    }
+}
+
+// MARK: - 玻璃胶囊底
+
+struct GlassCapsule: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .overlay(
+                    Capsule().strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.07),
+                        lineWidth: 0.8
+                    )
+                )
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.8))
+        }
+    }
+}
+
+struct SidebarRow: View {
+    let symbol: String
+    let title: String
+    var count: Int = 0
+    var isHighlighted: Bool = false
+    var isWindowKey: Bool = true
+
+    private var iconColor: AnyShapeStyle {
+        if isHighlighted {
+            return isWindowKey ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.accentColor)
+        }
+        return AnyShapeStyle(Color.accentColor)
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol)
+                .font(.system(size: 15))
+                .foregroundStyle(iconColor)
+                .frame(width: 22)
+            Text(title)
+                .font(.system(size: 15))
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 12.5))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.secondary.opacity(0.16)))
+            }
+        }
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+    }
+}
+
+struct BrandHeader: View {
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "1.6"
+        if let build = info?["CFBundleVersion"] as? String, !build.isEmpty {
+            return "\(short) (\(build))"
+        }
+        return short
+    }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            BrandIcon(size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("少年先生的电台")
+                    .font(.system(size: 19.5, weight: .semibold))
+                Text(versionText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+}
+
+struct BrandIcon: View {
+    var size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var image: NSImage? {
+        let name = colorScheme == .dark ? "AppIconDark" : "AppIconLight"
+        if let url = Bundle.main.url(forResource: name, withExtension: "png"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        return NSApp.applicationIconImage
+    }
+
+    var body: some View {
+        Image(nsImage: image ?? NSImage())
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
+    }
+}
+
+// MARK: - 通用电台列表
+
+struct StationListView: View {
+    @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
+    let stations: [RadioStation]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(store.grouped(stations), id: \.name) { group in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(group.name) · \(group.items.count)")
+                            .font(.subheadline).fontWeight(.semibold)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 14)
+                        LazyVStack(spacing: 0) {
+                            StationRows(items: group.items)
+                        }
+                        .background(Color(.controlBackgroundColor))
+                        .cornerRadius(14)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+    }
+}
+
+// 一组电台行（不含滚动容器，便于在 DisclosureGroup 内复用）
+struct StationRows: View {
+    @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
+    let items: [RadioStation]
+
+    var body: some View {
+        ForEach(items) { station in
+            StationRow(
+                station: station,
+                playing: player.current?.id == station.id,
+                fav: store.favs.contains(station.id),
+                onTap: { player.play(station) },
+                onFav: { store.toggleFav(station) })
+            if station.id != items.last?.id {
+                Divider().padding(.leading, 70)
+            }
+        }
+    }
+}
+
+// MARK: - 发现页（按分类浏览）
+
+struct DiscoverTabView: View {
+    @EnvironmentObject private var store: RadioStore
+    @State private var expanded: Set<String> = []
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                ForEach(store.grouped(store.stations), id: \.name) { group in
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { expanded.contains(group.name) },
+                        set: { on in
+                            if on { expanded.insert(group.name) } else { expanded.remove(group.name) }
+                        })) {
+                        LazyVStack(spacing: 0) {
+                            StationRows(items: group.items)
+                        }
+                        .background(Color(.controlBackgroundColor))
+                        .cornerRadius(14)
+                        .padding(.top, 4)
+                    } label: {
+                        HStack {
+                            Text(group.name)
+                            Spacer()
+                            Text("\(group.items.count)").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .navigationTitle("发现")
+    }
+}
+
+// MARK: - 广播页（订阅电台）
+
+struct RadioTabView: View {
+    @EnvironmentObject private var store: RadioStore
+    @State private var showEmpty = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            chips
+            if store.stations.isEmpty {
+                emptyState
+            } else if store.filteredStations().isEmpty {
+                Spacer()
+                Text("没有匹配的电台").foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                StationListView(stations: store.filteredStations())
+            }
+        }
+        .navigationTitle("广播")
+    }
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip(id: "all", label: "全部", count: store.stations.count)
+                ForEach(store.subs) { sub in
+                    chip(id: sub.id, label: sub.name,
+                         count: store.stations.filter { $0.subId == sub.id }.count)
+                }
+                chip(id: "fav", label: "收藏", count: store.favs.count)
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func chip(id: String, label: String, count: Int) -> some View {
+        let on = store.activeFilter == id
+        return Button {
+            store.activeFilter = id
+        } label: {
+            HStack(spacing: 5) {
+                Text(label)
+                Text("\(count)").font(.caption).opacity(0.75)
+            }
+            .padding(.horizontal, 13).padding(.vertical, 7)
+            .background(on ? Color.accentColor : Color.secondary.opacity(0.12))
+            .foregroundStyle(on ? .white : .secondary)
+            .cornerRadius(16)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.system(size: 44)).foregroundStyle(.secondary)
+            Text("还没有订阅电台").font(.title3).fontWeight(.semibold)
+            Text("通过电台列表链接订阅，支持 M3U、PLS、XSPF、ASX 或 JSON，\n节目单可使用 XMLTV 或 JSON 格式。")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            // 占位：空状态按钮由 RootView 工具栏承接
+            Text("从右上角添加或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(60)
+    }
+}
+
+// MARK: - 资料库页（收藏 + 订阅源）
+
+struct LibraryTabView: View {
+    @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
+    @State private var renameTarget: Subscription?
+    @State private var renameText = ""
+    @State private var deleteTarget: Subscription?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                favoriteSection
+                subscriptionSection
+            }
+            .padding(16)
+        }
+        .navigationTitle("资料库")
+        .sheet(item: $renameTarget) { sub in
+            RenameSheet(name: sub.name) { newName in
+                store.renameSub(sub, name: newName)
+                renameTarget = nil
+            }
+        }
+        .alert("删除订阅", item: $deleteTarget) { target in
+            Button("删除", role: .destructive) {
+                store.removeSub(target)
+                deleteTarget = nil
+            }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: { target in
+            Text("删除订阅「\(target.name)」及其电台？")
+        }
+    }
+
+    private var favoriteSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("收藏 · \(store.favStations.count)")
+                .font(.subheadline).fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+            if store.favStations.isEmpty {
+                Text("还没有收藏电台").foregroundStyle(.secondary)
+                    .padding(16)
+            } else {
+                LazyVStack(spacing: 0) {
+                    StationRows(items: store.favStations)
+                }
+                .background(Color(.controlBackgroundColor))
+                .cornerRadius(14)
+            }
+        }
+    }
+
+    private var subscriptionSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("订阅源 · \(store.subs.count)")
+                .font(.subheadline).fontWeight(.semibold)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+            VStack(spacing: 0) {
+                ForEach(store.subs) { sub in
+                    SubscriptionRowView(
+                        sub: sub,
+                        onRefresh: { Task { await store.refreshSub(sub) } },
+                        onRename: { renameTarget = sub; renameText = sub.name },
+                        onDelete: { deleteTarget = sub })
+                    if sub.id != store.subs.last?.id {
+                        Divider()
+                    }
+                }
+            }
+            .background(Color(.controlBackgroundColor))
+            .cornerRadius(14)
+        }
+    }
+}
+
+// MARK: - 播放器底栏
+
+struct PlayerBar: View {
+    @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
+
+    private var epgLine: String {
+        guard let s = player.current else { return "" }
+        let (cur, next) = store.currentNext(for: s)
+        if let cur {
+            var t = cur.title
+            if let next { t += "　接着：\(next.title)" }
+            return t
+        }
+        return "直播中"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) {
+                LogoView(url: player.current?.logo ?? "", size: 46)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(player.current?.name ?? "未在播放")
+                        .font(.headline).lineLimit(1)
+                    Text(epgLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Button {
+                    if let s = player.current { store.toggleFav(s) }
+                } label: {
+                    Image(systemName: store.favs.contains(player.current?.id ?? "") ? "star.fill" : "star")
+                        .foregroundStyle(store.favs.contains(player.current?.id ?? "") ? .orange : .secondary)
+                }
+                .buttonStyle(.plain)
+                HStack(spacing: 6) {
+                    Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
+                    Slider(value: $player.volume, in: 0...1).frame(width: 90)
+                }
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 30))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(Color(.windowBackgroundColor))
+        }
+    }
+}
+
+// MARK: - 订阅源行
+
+struct SubscriptionRowView: View {
+    let sub: Subscription
+    let onRefresh: () -> Void
+    let onRename: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sub.name).font(.headline)
+                Text(statusText).font(.subheadline).foregroundStyle(.secondary)
+                if sub.status == "error" {
+                    Text(sub.error).font(.caption).foregroundStyle(.red)
+                }
+            }
+            Spacer()
+            HStack(spacing: 4) {
+                Button { onRefresh() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.plain).help("刷新")
+                Button { onRename() } label: { Image(systemName: "pencil") }
+                    .buttonStyle(.plain).help("重命名")
+                Button { onDelete() } label: { Image(systemName: "trash").foregroundStyle(.red) }
+                    .buttonStyle(.plain).help("删除")
+            }
+        }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 14)
+    }
+
+    private var statusText: String {
+        sub.lastRefresh.map { "上次更新：\($0.formatted(date: .numeric, time: .shortened))" }
+            ?? "尚未更新"
+    }
+}
+
+// MARK: - 电台行
+
+struct StationRow: View {
+    let station: RadioStation
+    let playing: Bool
+    let fav: Bool
+    let onTap: () -> Void
+    let onFav: () -> Void
+
+    @EnvironmentObject private var store: RadioStore
+
+    private var subtitle: String {
+        [station.codec, station.bitrate.isEmpty ? "" : station.bitrate + " kbps", station.tags]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var epgLine: String {
+        let (cur, next) = store.currentNext(for: station)
+        if let cur {
+            var t = "正在播放：\(cur.title)"
+            if let next { t += "　接着：\(next.title)" }
+            return t
+        }
+        return ""
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                LogoView(url: station.logo, size: 46)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(station.name)
+                        .font(.headline).lineLimit(1)
+                        .foregroundStyle(playing ? Color.accentColor : .primary)
+                    if !subtitle.isEmpty {
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if !epgLine.isEmpty {
+                        Text(epgLine).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                }
+                Spacer()
+                Button(action: onFav) {
+                    Image(systemName: fav ? "star.fill" : "star")
+                        .foregroundStyle(fav ? .orange : .secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 图标
+
+struct LogoView: View {
+    let url: String
+    var size: CGFloat = 46
+    @State private var image: NSImage?
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .fill(Color.secondary.opacity(0.15))
+            .frame(width: size, height: size)
+            .overlay {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    placeholder
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .onAppear {
+                guard image == nil else { return }
+                if let cached = LogoCache.shared.cachedImage(for: url) {
+                    image = cached
+                } else {
+                    LogoCache.shared.load(urlString: url) { img in
+                        if let img { image = img }
+                    }
+                }
+            }
+    }
+
+    private var placeholder: some View {
+        Image(systemName: "dot.radiowaves.left.and.right")
+            .foregroundStyle(.secondary)
+    }
+}
+
+// MARK: - 添加订阅弹窗
+
+struct AddSubscriptionSheet: View {
+    @EnvironmentObject private var store: RadioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var url = ""
+    @State private var name = ""
+    @State private var epg = ""
+    @State private var adding = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("电台列表链接（URL）", text: $url)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("名称（可选）", text: $name)
+                        .textFieldStyle(.roundedBorder)
+                } footer: {
+                    Text("支持 M3U、PLS、XSPF、ASX 或 JSON 电台列表链接。")
+                }
+                Section {
+                    TextField("节目单地址（可选）", text: $epg)
+                        .textFieldStyle(.roundedBorder)
+                } header: {
+                    Text("节目单")
+                } footer: {
+                    Text("可选，支持 XMLTV 或 JSON 节目单；若列表本身已自带可留空。")
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("订阅电台列表")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("添加") {
+                        adding = true
+                        Task {
+                            await store.addSubscription(url: url, name: name, epgUrl: epg)
+                            adding = false
+                            dismiss()
+                        }
+                    }
+                    .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty || adding)
+                }
+            }
+        }
+        .frame(width: 520, height: 430)
+    }
+}
+
+// MARK: - 导入本地列表弹窗
+
+struct ImportLocalSheet: View {
+    @EnvironmentObject private var store: RadioStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var epg = ""
+    @State private var picked: URL?
+    @State private var importing = false
+
+    private var pickedName: String { picked?.lastPathComponent ?? "" }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("名称（可选）", text: $name)
+                        .textFieldStyle(.roundedBorder)
+                } footer: {
+                    Text("支持 M3U、PLS、XSPF、ASX 或 JSON 电台列表文件。")
+                }
+                Section {
+                    TextField("节目单地址（可选）", text: $epg)
+                        .textFieldStyle(.roundedBorder)
+                } header: {
+                    Text("节目单")
+                } footer: {
+                    Text("可选，支持 XMLTV 或 JSON 节目单；若列表本身已自带可留空。")
+                }
+                Section {
+                    Button {
+                        pickFile()
+                    } label: {
+                        Label(pickedName.isEmpty ? "选择文件…" : pickedName,
+                              systemImage: picked == nil ? "doc.badge.arrow.up" : "checkmark.doc")
+                    }
+                    .foregroundStyle(picked == nil ? Color.accentColor : .primary)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("导入本地列表")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("添加") {
+                        importing = true
+                        Task {
+                            if let picked {
+                                await store.addLocalSubscription(fileURL: picked, name: name, epgUrl: epg)
+                            }
+                            importing = false
+                            dismiss()
+                        }
+                    }
+                    .disabled(picked == nil || importing)
+                }
+            }
+        }
+        .frame(width: 520, height: 430)
+    }
+
+    private func pickFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = ["m3u", "m3u8", "pls", "xspf", "asx", "json", "asf", "xml"]
+            .compactMap { UTType(filenameExtension: $0) }
+        if panel.runModal() == .OK, let url = panel.url {
+            picked = url
+        }
+    }
+}
+
+// MARK: - 重命名弹窗
+
+struct RenameSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let name: String
+    let onSave: (String) -> Void
+    @State private var text: String
+
+    init(name: String, onSave: @escaping (String) -> Void) {
+        self.name = name
+        self.onSave = onSave
+        _text = State(initialValue: name)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("订阅名称", text: $text)
+            }
+            .formStyle(.grouped)
+            .navigationTitle("重命名订阅")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("存储") { onSave(text) }
+                }
+            }
+        }
+        .frame(width: 380, height: 220)
+    }
+}

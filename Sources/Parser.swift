@@ -1,0 +1,436 @@
+import Foundation
+
+// MARK: - 时间解析
+
+enum TimeParse {
+    static let xmltvRegex = try! NSRegularExpression(
+        pattern: #"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?"#)
+    static let hmRegex = try! NSRegularExpression(pattern: #"(\d{1,2}):(\d{2})"#)
+
+    static func xmltvDate(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        let range = NSRange(s.startIndex..., in: s)
+        guard let m = xmltvRegex.firstMatch(in: s, range: range) else {
+            return ISO8601DateFormatter().date(from: s)
+        }
+        func group(_ i: Int) -> Int { Int(s[Range(m.range(at: i), in: s)!]) ?? 0 }
+        var comps = DateComponents()
+        comps.year = group(1); comps.month = group(2); comps.day = group(3)
+        comps.hour = group(4); comps.minute = group(5); comps.second = group(6)
+        return Calendar.current.date(from: comps)
+    }
+
+    static func hmDate(_ raw: String?, base: Date) -> Date? {
+        guard let raw else { return nil }
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        let range = NSRange(s.startIndex..., in: s)
+        guard let m = hmRegex.firstMatch(in: s, range: range) else { return nil }
+        func group(_ i: Int) -> Int { Int(s[Range(m.range(at: i), in: s)!]) ?? 0 }
+        var d = Calendar.current.dateComponents([.year,.month,.day], from: base)
+        d.hour = group(1); d.minute = group(2); d.second = 0
+        return Calendar.current.date(from: d)
+    }
+
+    static func date(startRaw: String?, stopRaw: String?, base: Date) -> (Date?, Date?) {
+        func resolve(_ raw: String?) -> Date? {
+            guard let raw, !raw.isEmpty else { return nil }
+            if raw.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(raw) }
+            if raw.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(raw, base: base) }
+            return ISO8601DateFormatter().date(from: raw)
+        }
+        return (resolve(startRaw), resolve(stopRaw))
+    }
+}
+
+// MARK: - 列表解析
+
+enum ListParser {
+
+    static func parse(text: String, url: String, subId: String) -> (stations: [RadioStation], defaultEpg: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fmt: String
+        if trimmed.range(of: #"^\[playlist\]"#, options: .regularExpression) != nil { fmt = "pls" }
+        else if trimmed.range(of: #"^\s*<\s*playlist\b"#, options: .regularExpression) != nil { fmt = "xspf" }
+        else if trimmed.range(of: #"^\s*<\s*(asx|entry)\b"#, options: .regularExpression) != nil { fmt = "asx" }
+        else if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") { fmt = "json" }
+        else if trimmed.contains("#EXTM3U") || trimmed.contains("#EXTINF") { fmt = "m3u" }
+        else if url.lowercased().hasSuffix(".pls") { fmt = "pls" }
+        else if url.lowercased().hasSuffix(".xspf") { fmt = "xspf" }
+        else if url.lowercased().hasSuffix(".asx") { fmt = "asx" }
+        else { fmt = "m3u" }
+
+        switch fmt {
+        case "pls": return parsePLS(trimmed, subId: subId)
+        case "xspf": return parseXSPF(trimmed, subId: subId)
+        case "asx": return parseASX(trimmed, subId: subId)
+        case "json": return parseJSON(trimmed, subId: subId)
+        default: return parseM3U(trimmed, subId: subId)
+        }
+    }
+
+    // --- M3U ---
+    private static let attrRegex = try! NSRegularExpression(pattern: #"([a-zA-Z0-9_-]+)="([^"]*)""#)
+
+    static func extinfAttrs(_ line: String) -> [String: String] {
+        var out: [String: String] = [:]
+        let range = NSRange(line.startIndex..., in: line)
+        attrRegex.enumerateMatches(in: line, range: range) { m, _, _ in
+            guard let m else { return }
+            let k = String(line[Range(m.range(at: 1), in: line)!]).lowercased()
+            let v = String(line[Range(m.range(at: 2), in: line)!])
+            out[k] = v
+        }
+        return out
+    }
+
+    private static func parseM3U(_ text: String, subId: String) -> ([RadioStation], String) {
+        var stations: [RadioStation] = []
+        var defaultEpg = ""
+        var cur: RadioStation?
+        var extGrp = ""
+        var index = 0
+
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+
+            if line.uppercased().hasPrefix("#EXTM3U") {
+                let a = extinfAttrs(line)
+                defaultEpg = a["url-tvg"] ?? a["x-tvg-url"] ?? ""
+                continue
+            }
+            if line.uppercased().hasPrefix("#EXTGRP:") {
+                extGrp = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            if line.uppercased().hasPrefix("#EXTINF") {
+                let a = extinfAttrs(line)
+                let rawTitle = line.contains(",")
+                    ? String(line.suffix(from: line.lastIndex(of: ",")!)).trimmingCharacters(in: .whitespaces)
+                    : ""
+                let name = a["tvg-name"] ?? (rawTitle.isEmpty ? "未命名电台" : rawTitle)
+                cur = RadioStation(
+                    id: "", subId: subId,
+                    tvgId: a["tvg-id"] ?? "",
+                    name: name,
+                    url: "", logo: a["tvg-logo"] ?? "",
+                    group: a["group-title"] ?? extGrp,
+                    tags: "", codec: "", bitrate: "", homepage: "", programs: [])
+                continue
+            }
+            if line.hasPrefix("#") { continue }
+
+            if var cur {
+                cur.url = line
+                cur.id = cur.tvgId.isEmpty ? "\(subId)#\(index)#\(cur.url)" : cur.tvgId
+                stations.append(cur)
+                index += 1
+                extGrp = ""
+            }
+        }
+        return (stations, defaultEpg)
+    }
+
+    // --- PLS ---
+    private static func parsePLS(_ text: String, subId: String) -> ([RadioStation], String) {
+        var map: [String: [String: String]] = [:]
+        let re = try! NSRegularExpression(pattern: #"^(\w+)(\d+)=(.*)$"#)
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let range = NSRange(line.startIndex..., in: line)
+            guard let m = re.firstMatch(in: line, range: range) else { continue }
+            let k = String(line[Range(m.range(at: 1), in: line)!]).lowercased()
+            let n = String(line[Range(m.range(at: 2), in: line)!])
+            let v = String(line[Range(m.range(at: 3), in: line)!])
+            map[n, default: [:]][k] = v
+        }
+        var stations: [RadioStation] = []
+        var i = 0
+        for e in map.values {
+            guard let url = e["file"] else { continue }
+            stations.append(RadioStation(
+                id: "\(subId)#\(i)", subId: subId, tvgId: "",
+                name: e["title"] ?? "未命名电台", url: url, logo: "",
+                group: "", tags: "", codec: "", bitrate: "", homepage: "", programs: []))
+            i += 1
+        }
+        return (stations, "")
+    }
+
+    // --- XSPF ---
+    private static func parseXSPF(_ text: String, subId: String) -> ([RadioStation], String) {
+        let parser = XMLParser(data: Data(text.utf8))
+        let delegate = TrackListDelegate()
+        parser.delegate = delegate
+        parser.parse()
+        let stations = delegate.tracks.enumerated().map { i, t in
+            RadioStation(id: "\(subId)#\(i)", subId: subId, tvgId: "",
+                         name: t.title.isEmpty ? "未命名电台" : t.title,
+                         url: t.location, logo: t.image, group: delegate.playlistTitle,
+                         tags: "", codec: "", bitrate: "", homepage: "", programs: [])
+        }
+        return (stations, "")
+    }
+
+    // --- ASX ---
+    private static func parseASX(_ text: String, subId: String) -> ([RadioStation], String) {
+        let parser = XMLParser(data: Data(text.utf8))
+        let delegate = TrackListDelegate()
+        parser.delegate = delegate
+        parser.parse()
+        let stations = delegate.tracks.enumerated().map { i, t in
+            RadioStation(id: "\(subId)#\(i)", subId: subId, tvgId: "",
+                         name: t.title.isEmpty ? "未命名电台" : t.title,
+                         url: t.location, logo: "", group: "",
+                         tags: "", codec: "", bitrate: "", homepage: "", programs: [])
+        }
+        return (stations, "")
+    }
+
+    // --- JSON ---
+    private static func anyArray(_ data: Data) -> [Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [Any]
+    }
+
+    static func stationDict(_ dict: [String: Any], subId: String, index: Int) -> RadioStation? {
+        func pick(_ keys: [String]) -> String {
+            for k in keys {
+                if let v = dict[k] as? String, !v.trimmingCharacters(in: .whitespaces).isEmpty { return v }
+                if let v = dict[k] { return String(describing: v) }
+            }
+            return ""
+        }
+        var url = pick(["url","url_resolved","stream","src","source","url_stream","tvg-url"])
+        if url.isEmpty, let streams = dict["streams"] as? [String], let first = streams.first {
+            url = first
+        }
+        if url.isEmpty { return nil }
+
+        var programs: [ProgramItem] = []
+        if let epg = dict["epg"] as? [String: Any], let arr = epg["programs"] as? [[String: Any]] {
+            programs = arr.map { program(from: $0) }
+        } else if let arr = dict["programs"] as? [[String: Any]] {
+            programs = arr.map { program(from: $0) }
+        }
+
+        let tvgId = pick(["stationuuid","tvg-id","tvg_id","id","uuid","channel_id"])
+        return RadioStation(
+            id: tvgId.isEmpty ? "\(subId)#\(index)#\(url)" : tvgId,
+            subId: subId, tvgId: tvgId,
+            name: pick(["name","title","channel","tvg-name","station_name"]).isEmpty ? "未命名电台" :
+                  pick(["name","title","channel","tvg-name","station_name"]),
+            url: url,
+            logo: pick(["logo","favicon","tvg-logo","image","icon"]),
+            group: pick(["category","group","group-title","group_title","category_name"]),
+            tags: pick(["source","tags","genre","type"]),
+            codec: pick(["kind","codec","format"]),
+            bitrate: pick(["bitrate","bitrate_kbps","kbps","rate"]),
+            homepage: pick(["homepage","homepage_url","website"]),
+            programs: programs)
+    }
+
+    static func program(from dict: [String: Any]) -> ProgramItem {
+        func pick(_ keys: [String]) -> String {
+            for k in keys { if let v = dict[k] as? String { return v } }
+            return ""
+        }
+        let s = pick(["start","start_time","begin","start_timestamp"])
+        let e = pick(["stop","end","stop_time","end_time","duration"])
+        let title = pick(["title","name","program"])
+        let (sd, ed) = TimeParse.date(startRaw: s, stopRaw: e, base: Date())
+        return ProgramItem(start: sd, stop: ed, title: title, startRaw: s, stopRaw: e)
+    }
+
+    private static func parseJSON(_ text: String, subId: String) -> ([RadioStation], String) {
+        guard let data = text.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) else { return ([], "") }
+        var defaultEpg = ""
+        if let d = root as? [String: Any],
+           let epg = d["epg"] as? [String: Any] {
+            defaultEpg = epg["source"] as? String ?? epg["file"] as? String ?? ""
+        }
+        var arr: [Any]?
+        if let a = root as? [Any] { arr = a }
+        else if let d = root as? [String: Any] {
+            arr = (d["channels"] as? [Any]) ?? (d["stations"] as? [Any]) ??
+                  (d["list"] as? [Any]) ?? (d["result"] as? [String: Any])?["channels"] as? [Any]
+        }
+        var stations: [RadioStation] = []
+        if let arr {
+            for (i, o) in arr.enumerated() {
+                if let d = o as? [String: Any], let s = stationDict(d, subId: subId, index: i) {
+                    stations.append(s)
+                }
+            }
+        }
+        return (stations, defaultEpg)
+    }
+}
+
+// MARK: - 节目单解析
+
+enum EPGParser {
+
+    static func normalizeName(_ s: String) -> String {
+        s.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    static func parse(text: String) -> EPGStore {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            return parseJSON(text)
+        }
+        return parseXMLTV(text)
+    }
+
+    // --- XMLTV ---
+    private static func parseXMLTV(_ text: String) -> EPGStore {
+        let parser = XMLParser(data: Data(text.utf8))
+        let delegate = TVGDelegate()
+        parser.delegate = delegate
+        parser.parse()
+
+        var byId: [String: [ProgramItem]] = [:]
+        var byName: [String: [ProgramItem]] = [:]
+        for p in delegate.programmes {
+            if !p.channel.isEmpty { byId[p.channel, default: []].append(p.program) }
+            if !p.name.isEmpty { byName[normalizeName(p.name), default: []].append(p.program) }
+        }
+        sortAll(&byId); sortAll(&byName)
+        return EPGStore(byId: byId, byName: byName)
+    }
+
+    // --- JSON ---
+    private static func parseJSON(_ text: String) -> EPGStore {
+        guard let data = text.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) else { return EPGStore(byId: [:], byName: [:]) }
+        var channels: [[String: Any]] = []
+
+        if let arr = root as? [Any] {
+            channels = arr.compactMap { $0 as? [String: Any] }
+        } else if let d = root as? [String: Any] {
+            let resultChannels = (d["result"] as? [String: Any])?["channels"]
+            let anyArr = d["channels"] ?? d["stations"] ?? d["epg"] ?? resultChannels
+            if let arr = anyArr as? [Any] {
+                channels = arr.compactMap { $0 as? [String: Any] }
+            } else {
+                // map: { "频道id": [ {start,stop,title} ] }
+                var byId: [String: [ProgramItem]] = [:]
+                for (k, v) in d {
+                    if let list = v as? [[String: Any]] {
+                        byId[k] = list.map { ListParser.program(from: $0) }
+                    }
+                }
+                sortAll(&byId)
+                return EPGStore(byId: byId, byName: [:])
+            }
+        }
+
+        var byId: [String: [ProgramItem]] = [:]
+        var byName: [String: [ProgramItem]] = [:]
+        for ch in channels {
+            func pick(_ keys: [String]) -> String {
+                for k in keys { if let v = ch[k] as? String { return v } }
+                return ""
+            }
+            let id = pick(["stationuuid","id","tvgId","uuid","channel_id","tvg-id"])
+            let name = pick(["name","display-name","title","channel"])
+            let list: [[String: Any]] =
+                (ch["programmes"] as? [[String: Any]]) ??
+                (ch["programs"] as? [[String: Any]]) ??
+                ((ch["epg"] as? [String: Any])?["programs"] as? [[String: Any]]) ?? []
+            let progs = list.map { ListParser.program(from: $0) }
+            if !id.isEmpty { byId[id, default: []].append(contentsOf: progs) }
+            if !name.isEmpty { byName[normalizeName(name), default: []].append(contentsOf: progs) }
+        }
+        sortAll(&byId); sortAll(&byName)
+        return EPGStore(byId: byId, byName: byName)
+    }
+
+    private static func sortAll(_ dict: inout [String: [ProgramItem]]) {
+        for k in dict.keys { dict[k]?.sort { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) } }
+    }
+}
+
+// XMLTV 代理
+private final class TVGDelegate: NSObject, XMLParserDelegate {
+    struct Raw { var channel = ""; var name = ""; var program: ProgramItem }
+    var programmes: [Raw] = []
+    private var chanNames: [String: String] = [:]
+    private var currentElement = ""
+    private var text = ""
+    private var curChannel = ""
+    private var curStart = "", curStop = ""
+    private var inChannel = false
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String,
+                namespaceURI: String?, qualifiedName qName: String?,
+                attributes attributeDict: [String: String]) {
+        currentElement = elementName
+        text = ""
+        if elementName == "channel" {
+            inChannel = true
+            curChannel = attributeDict["id"] ?? ""
+        }
+        if elementName == "programme" {
+            curChannel = attributeDict["channel"] ?? ""
+            curStart = attributeDict["start"] ?? ""
+            curStop = attributeDict["stop"] ?? ""
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String,
+                namespaceURI: String?, qualifiedName qName: String?) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch elementName {
+        case "display-name":
+            if inChannel { chanNames[curChannel] = t }
+        case "title":
+            let (sd, ed) = TimeParse.date(startRaw: curStart, stopRaw: curStop, base: Date())
+            let prog = ProgramItem(start: sd, stop: ed, title: t, startRaw: curStart, stopRaw: curStop)
+            programmes.append(Raw(channel: curChannel, name: chanNames[curChannel] ?? "", program: prog))
+        case "channel":
+            inChannel = false
+        default: break
+        }
+    }
+}
+
+// MARK: - XSPF / ASX 共用 XML 代理
+
+private final class TrackListDelegate: NSObject, XMLParserDelegate {
+    struct Track { var title = ""; var location = ""; var image = "" }
+    var tracks: [Track] = []
+    var playlistTitle = ""
+    private var current = Track()
+    private var currentElement = ""
+    private var text = ""
+    private var inTrack = false
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String,
+                namespaceURI: String?, qualifiedName qName: String?,
+                attributes attributeDict: [String: String]) {
+        currentElement = elementName
+        text = ""
+        if elementName == "track" || elementName == "entry" { inTrack = true; current = Track() }
+        if elementName == "ref" { current.location = attributeDict["href"] ?? "" }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String,
+                namespaceURI: String?, qualifiedName qName: String?) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch elementName {
+        case "location": current.location = t
+        case "title":
+            if inTrack { current.title = t } else { playlistTitle = t }
+        case "image": current.image = t
+        case "track", "entry": tracks.append(current); inTrack = false
+        default: break
+        }
+    }
+}
