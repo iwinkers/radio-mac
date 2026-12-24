@@ -27,7 +27,7 @@ struct RadioApp: App {
     @StateObject private var store = RadioStore.shared
     @StateObject private var player = PlayerManager.shared
 
-    private let appVersion = "1.11.3"
+    private let appVersion = "1.11.4"
 
     var body: some Scene {
         WindowGroup("少年先生的电台") {

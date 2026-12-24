@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import os
 
 // MARK: - 更新检查（GitHub Release）
 
@@ -13,6 +14,8 @@ final class Updater {
     private static let repo = "iwinkers/radio-mac"
     private static let latestURL =
         URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
+
+    private let log = Logger(subsystem: "com.youngmister.radio", category: "updater")
 
     /// 自动更新开关（勾选后启动时静默检查更新）。
     @AppStorage("autoUpdateEnabled") var autoUpdate: Bool = false
@@ -35,20 +38,28 @@ final class Updater {
     func checkForUpdates(interactive: Bool) {
         Task {
             do {
-                let req = RadioHTTP.request(for: Self.latestURL)
+                var req = RadioHTTP.request(for: Self.latestURL)
+                // 更新检查强制忽略本地缓存，避免复用旧的 latest 响应导致误判为最新。
+                req.cachePolicy = .reloadIgnoringLocalCacheData
+                req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+                    log.error("更新检查 HTTP \(code)")
                     throw UpdateError.network
                 }
                 let release = try JSONDecoder().decode(Release.self, from: data)
                 let latest = release.tagName
-                if compareVersion(latest, currentVersion) > 0 {
+                let cmp = compareVersion(latest, currentVersion)
+                log.info("更新检查 current=\(self.currentVersion, privacy: .public) latest=\(latest, privacy: .public) cmp=\(cmp)")
+                if cmp > 0 {
                     showUpdateAlert(latest: latest, note: release.body, url: release.htmlUrl)
                 } else if interactive {
-                    showAlreadyLatest()
+                    showAlreadyLatest(latest: latest)
                 }
             } catch {
-                if interactive { showFailure() }
+                log.error("更新检查失败：\(error.localizedDescription, privacy: .public)")
+                if interactive { showFailure(error: error) }
             }
         }
     }
@@ -88,20 +99,20 @@ final class Updater {
         }
     }
 
-    private func showAlreadyLatest() {
+    private func showAlreadyLatest(latest: String) {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "已是最新版本"
-        alert.informativeText = "当前版本 \(currentVersion)。"
+        alert.informativeText = "当前版本 \(currentVersion)，线上最新 \(latest)。"
         alert.addButton(withTitle: "好")
         alert.runModal()
     }
 
-    private func showFailure() {
+    private func showFailure(error: Error) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "检查更新失败"
-        alert.informativeText = "网络请求出错，请稍后再试。"
+        alert.informativeText = "网络请求出错：\(error.localizedDescription)"
         alert.addButton(withTitle: "好")
         alert.runModal()
     }
