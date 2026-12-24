@@ -591,20 +591,12 @@ struct RadioTabView: View {
 struct LibraryTabView: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
-    @ObservedObject private var cloudSync = CloudSync.shared
     @State private var editTarget: Subscription?
     @State private var deleteTarget: Subscription?
-
-    private let timeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                syncSection
                 favoriteSection
                 subscriptionSection
             }
@@ -622,45 +614,6 @@ struct LibraryTabView: View {
             Button("取消", role: .cancel) { deleteTarget = nil }
         } message: { target in
             Text("删除订阅「\(target.name)」及其电台？")
-        }
-    }
-
-    private var syncSection: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "cloud.fill")
-                .foregroundStyle(cloudSync.state == .unavailable ? Color.secondary : Color.blue)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(statusTitle).font(.subheadline).fontWeight(.medium)
-                if let statusSubtitle {
-                    Text(statusSubtitle).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            Button("立即同步") { store.syncNow() }
-                .buttonStyle(.borderless)
-                .disabled(cloudSync.state == .syncing)
-        }
-        .padding(12)
-        .background(Color(.controlBackgroundColor))
-        .cornerRadius(14)
-    }
-
-    private var statusTitle: String {
-        switch cloudSync.state {
-        case .unavailable: return "iCloud 不可用"
-        case .idle: return "iCloud 同步就绪"
-        case .syncing: return "正在同步…"
-        case .synced: return "已同步到 iCloud"
-        case .error: return "同步失败"
-        }
-    }
-
-    private var statusSubtitle: String? {
-        switch cloudSync.state {
-        case .synced(let date): return "上次同步 \(timeFormatter.string(from: date))"
-        case .error(let msg): return msg
-        case .unavailable: return "未登录 iCloud 或云盘不可写"
-        default: return nil
         }
     }
 
