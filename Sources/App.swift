@@ -8,6 +8,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         status = StatusBarController()
+        if Updater.shared.autoUpdate {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                Updater.shared.checkForUpdates(interactive: false)
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -21,7 +27,7 @@ struct RadioApp: App {
     @StateObject private var store = RadioStore.shared
     @StateObject private var player = PlayerManager.shared
 
-    private let appVersion = "1.10.2"
+    private let appVersion = "1.11"
 
     var body: some Scene {
         WindowGroup("少年先生的电台") {

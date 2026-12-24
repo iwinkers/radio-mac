@@ -66,6 +66,19 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let checkUpdate = NSMenuItem(title: "检查更新…",
+                                     action: #selector(checkUpdate), keyEquivalent: "")
+        checkUpdate.target = self
+        menu.addItem(checkUpdate)
+
+        let auto = NSMenuItem(title: "自动更新",
+                             action: #selector(toggleAutoUpdate), keyEquivalent: "")
+        auto.target = self
+        auto.state = Updater.shared.autoUpdate ? .on : .off
+        menu.addItem(auto)
+
+        menu.addItem(.separator())
+
         let quit = NSMenuItem(title: "退出少年先生的电台",
                               action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self
@@ -81,6 +94,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func stopPlay() { player.stop() }
 
     @objc private func refreshSubs() { Task { await store.refreshAll() } }
+
+    @objc private func checkUpdate() { Updater.shared.checkForUpdates(interactive: true) }
+
+    @objc private func toggleAutoUpdate() {
+        Updater.shared.autoUpdate.toggle()
+        if Updater.shared.autoUpdate {
+            Updater.shared.checkForUpdates(interactive: false)
+        }
+    }
 
     @objc private func showMainWindow() {
         NSApp.activate(ignoringOtherApps: true)

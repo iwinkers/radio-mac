@@ -257,6 +257,8 @@ struct BrandHeader: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .help("检查更新")
+                    .onTapGesture { Updater.shared.checkForUpdates(interactive: true) }
             }
             Spacer(minLength: 0)
         }
