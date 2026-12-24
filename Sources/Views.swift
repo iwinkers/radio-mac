@@ -363,7 +363,6 @@ struct DiscoverTabView: View {
             .padding(.top, 14)
             .padding(.bottom, 28)
         }
-        .navigationTitle("发现")
     }
 
     private var freshSection: some View {
