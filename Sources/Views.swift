@@ -586,8 +586,7 @@ struct LibraryTabView: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
     @ObservedObject private var cloudSync = CloudSync.shared
-    @State private var renameTarget: Subscription?
-    @State private var renameText = ""
+    @State private var editTarget: Subscription?
     @State private var deleteTarget: Subscription?
 
     private let timeFormatter: DateFormatter = {
@@ -606,11 +605,8 @@ struct LibraryTabView: View {
             .padding(16)
         }
         .navigationTitle("资料库")
-        .sheet(item: $renameTarget) { sub in
-            RenameSheet(name: sub.name) { newName in
-                store.renameSub(sub, name: newName)
-                renameTarget = nil
-            }
+        .sheet(item: $editTarget) { sub in
+            SubscriptionSettingsSheet(sub: sub)
         }
         .alert("删除订阅", item: $deleteTarget) { target in
             Button("删除", role: .destructive) {
@@ -692,7 +688,7 @@ struct LibraryTabView: View {
                     SubscriptionRowView(
                         sub: sub,
                         onRefresh: { Task { await store.refreshSub(sub) } },
-                        onRename: { renameTarget = sub; renameText = sub.name },
+                        onRename: { editTarget = sub },
                         onDelete: { deleteTarget = sub })
                     if sub.id != store.subs.last?.id {
                         Divider()
@@ -778,7 +774,7 @@ struct SubscriptionRowView: View {
                 Button { onRefresh() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.plain).help("刷新")
                 Button { onRename() } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.plain).help("重命名")
+                    .buttonStyle(.plain).help("编辑")
                 Button { onDelete() } label: { Image(systemName: "trash").foregroundStyle(.red) }
                     .buttonStyle(.plain).help("删除")
             }
@@ -1017,34 +1013,78 @@ struct ImportLocalSheet: View {
     }
 }
 
-// MARK: - 重命名弹窗
+// MARK: - 订阅设置弹窗（编辑已有订阅源）
 
-struct RenameSheet: View {
+struct SubscriptionSettingsSheet: View {
+    @EnvironmentObject private var store: RadioStore
     @Environment(\.dismiss) private var dismiss
-    let name: String
-    let onSave: (String) -> Void
-    @State private var text: String
+    let sub: Subscription
+    @State private var name: String
+    @State private var epg: String
+    @State private var confirmDelete = false
 
-    init(name: String, onSave: @escaping (String) -> Void) {
-        self.name = name
-        self.onSave = onSave
-        _text = State(initialValue: name)
+    init(sub: Subscription) {
+        self.sub = sub
+        _name = State(initialValue: sub.name)
+        _epg = State(initialValue: sub.epgUrl)
+    }
+
+    private var stationCount: Int {
+        store.stations.filter { $0.subId == sub.id }.count
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                TextField("订阅名称", text: $text)
-            }
-            .formStyle(.grouped)
-            .navigationTitle("重命名订阅")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("存储") { onSave(text) }
+                Section {
+                    TextField("订阅名称", text: $name)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Text("电台")
+                        Spacer()
+                        Text("\(stationCount) 个").foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    TextField("节目单地址（可选）", text: $epg)
+                        .textFieldStyle(.roundedBorder)
+                } header: {
+                    Text("节目单")
+                } footer: {
+                    Text("可选，支持 XMLTV 或 JSON 节目单；若列表本身已自带可留空。")
+                }
+                Section {
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        Text("移除订阅").frame(maxWidth: .infinity).foregroundStyle(.red)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+            .formStyle(.grouped)
+            .navigationTitle("订阅设置")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("返回") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        store.updateSub(sub, name: name, epgUrl: epg)
+                        dismiss()
+                    }
+                }
+            }
+            .alert("移除订阅", isPresented: $confirmDelete) {
+                Button("移除", role: .destructive) {
+                    store.removeSub(sub)
+                    dismiss()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("移除订阅「\(sub.name)」及其电台？")
+            }
         }
-        .frame(width: 380, height: 220)
+        .frame(width: 460, height: 420)
     }
 }

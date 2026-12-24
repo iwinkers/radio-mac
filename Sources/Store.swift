@@ -245,9 +245,11 @@ final class RadioStore: ObservableObject {
         refreshLogoCache()
     }
 
-    func renameSub(_ sub: Subscription, name: String) {
+    func updateSub(_ sub: Subscription, name: String, epgUrl: String) {
         guard let idx = subs.firstIndex(where: { $0.id == sub.id }) else { return }
-        subs[idx].name = name.trimmingCharacters(in: .whitespaces)
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        subs[idx].name = trimmedName.isEmpty ? sub.name : trimmedName
+        subs[idx].epgUrl = epgUrl.trimmingCharacters(in: .whitespaces)
         save()
     }
 
