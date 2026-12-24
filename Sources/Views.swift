@@ -238,6 +238,9 @@ struct SidebarRow: View {
 }
 
 struct BrandHeader: View {
+    @EnvironmentObject private var store: RadioStore
+    @ObservedObject private var cloudSync = CloudSync.shared
+
     private var versionText: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "1.6"
@@ -247,18 +250,56 @@ struct BrandHeader: View {
         return short
     }
 
+    private var syncIcon: String {
+        switch cloudSync.state {
+        case .syncing: return "arrow.triangle.2.circlepath"
+        case .error: return "exclamationmark.icloud"
+        case .unavailable: return "cloud"
+        default: return "cloud.fill"
+        }
+    }
+
+    private var syncColor: Color {
+        switch cloudSync.state {
+        case .error: return .red
+        case .unavailable: return .secondary
+        case .idle: return .secondary
+        default: return .blue
+        }
+    }
+
+    private var syncTip: String {
+        switch cloudSync.state {
+        case .unavailable: return "iCloud 不可用"
+        case .idle: return "iCloud 同步就绪"
+        case .syncing: return "正在同步…"
+        case .synced: return "已同步到 iCloud"
+        case .error: return "同步失败"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 11) {
             BrandIcon(size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text("少年先生的电台")
                     .font(.system(size: 19.5, weight: .semibold))
-                Text(versionText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .help("检查更新")
-                    .onTapGesture { Updater.shared.checkForUpdates(interactive: true) }
+                HStack(spacing: 5) {
+                    Text(versionText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help("检查更新")
+                        .onTapGesture { Updater.shared.checkForUpdates(interactive: true) }
+                    Button { store.syncNow() } label: {
+                        Image(systemName: syncIcon)
+                            .font(.system(size: 12))
+                            .foregroundStyle(syncColor)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(syncTip)
+                    .disabled(cloudSync.state == .syncing)
+                }
             }
             Spacer(minLength: 0)
         }
