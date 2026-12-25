@@ -845,7 +845,7 @@ struct PlayerBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            LogoView(url: player.current?.logo ?? "", size: 46)
+            LogoView(url: player.current?.logo ?? "", size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.current?.name ?? "未在播放")
                     .font(.headline).lineLimit(1)
@@ -872,8 +872,12 @@ struct PlayerBar: View {
             .buttonStyle(.plain)
             .focusable(false)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
         .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
     }
 }
 
