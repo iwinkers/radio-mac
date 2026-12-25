@@ -118,6 +118,21 @@ struct SidebarView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            BrandHeader()
+            searchField
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            sidebarList
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                searchFocused = true
+            }
+        }
+    }
+
+    private var sidebarList: some View {
         List(selection: $selection) {
             ForEach(SidebarTab.allCases) { tab in
                 SidebarRow(
@@ -132,19 +147,6 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .contentMargins(.top, 2, for: .scrollContent)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                BrandHeader()
-                searchField
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-            }
-        }
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                searchFocused = true
-            }
-        }
     }
 
     private func count(for tab: SidebarTab) -> Int {
@@ -344,7 +346,7 @@ struct BrandHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
-        .padding(.top, 2)
+        .padding(.top, -5)
         .padding(.bottom, 8)
     }
 }
