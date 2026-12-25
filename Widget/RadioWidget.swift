@@ -59,9 +59,9 @@ struct RadioWidgetView: View {
     private var data: WidgetData { entry.data }
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
             if let station = data.current {
-                LogoView(data: data.logoImage(for: station), name: station.name, size: 116)
+                LogoView(data: data.logoImage(for: station), name: station.name, size: 128)
                 let prog = data.currentNext(for: station)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 12) {
@@ -89,7 +89,7 @@ struct RadioWidgetView: View {
                     }
                 }
             } else {
-                LogoView(data: nil, name: "电台", size: 116)
+                LogoView(data: nil, name: "电台", size: 128)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("未在播放")
                         .font(.title3.weight(.semibold))
@@ -100,16 +100,12 @@ struct RadioWidgetView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.controlBackgroundColor))
-        }
         .widgetURL(URL(string: "youngmisterradio://"))
         // 背景必须走闭包重载：ShapeStyle 重载在视图归档阶段不被识别为背景层，会被判 missing
         .containerBackground(for: .widget) {
-            Color.clear
+            Color(.controlBackgroundColor)
         }
     }
 
