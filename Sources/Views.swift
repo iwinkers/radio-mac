@@ -82,11 +82,20 @@ struct RootView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { showImport = true } label: {
-                    Label("导入本地", systemImage: "folder")
+                Button {
+                    Task { await store.refreshAll() }
+                } label: {
+                    Label("刷新", systemImage: "arrow.triangle.2.circlepath")
                 }
-                Button { showAdd = true } label: {
-                    Label("添加", systemImage: "plus")
+                .disabled(store.isBusy)
+                .help("刷新订阅电台与节目单")
+                if currentTab == .library {
+                    Button { showImport = true } label: {
+                        Label("导入本地", systemImage: "folder")
+                    }
+                    Button { showAdd = true } label: {
+                        Label("添加", systemImage: "plus")
+                    }
                 }
             }
         }
