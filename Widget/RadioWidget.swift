@@ -59,14 +59,53 @@ struct RadioWidgetView: View {
     private var data: WidgetData { entry.data }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            mainCard
-            if !data.recentStations.isEmpty {
-                recentRow
+        HStack(spacing: 16) {
+            if let station = data.current {
+                LogoView(data: data.logoImage(for: station), name: station.name, size: 116)
+                let prog = data.currentNext(for: station)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(station.name)
+                                .font(.title3.weight(.semibold))
+                                .lineLimit(1)
+                            Text(data.groupName(station))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if let cur = prog.cur {
+                                Text(cur.title)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                        playToggleButton(station: station)
+                    }
+                    Spacer(minLength: 0)
+                    if !data.recentStations.isEmpty {
+                        recentRow
+                    }
+                }
+            } else {
+                LogoView(data: nil, name: "电台", size: 116)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("未在播放")
+                        .font(.title3.weight(.semibold))
+                    Text("点击进入电台收听")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
             }
-            Spacer(minLength: 0)
         }
         .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(.controlBackgroundColor))
+        }
         .widgetURL(URL(string: "youngmisterradio://"))
         // 背景必须走闭包重载：ShapeStyle 重载在视图归档阶段不被识别为背景层，会被判 missing
         .containerBackground(for: .widget) {
@@ -74,56 +113,13 @@ struct RadioWidgetView: View {
         }
     }
 
-    /// 顶部大卡片：当前电台大台标 + 名称/分组 + 右上角播放/暂停。
-    private var mainCard: some View {
-        HStack(spacing: 14) {
-            if let station = data.current {
-                LogoView(data: data.logoImage(for: station), name: station.name, size: 64)
-                let prog = data.currentNext(for: station)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(station.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                    Text(data.groupName(station))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if let cur = prog.cur {
-                        Text(cur.title)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer()
-                playToggleButton(station: station)
-            } else {
-                LogoView(data: nil, name: "电台", size: 64)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("未在播放")
-                        .font(.headline)
-                    Text("点击进入电台收听")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.controlBackgroundColor))
-        }
-    }
-
-    /// 底部一排最近收听的其他电台小台标。
+    /// 右列底部一排最近收听的其他电台小台标。
     private var recentRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             ForEach(Array(data.recentStations.prefix(4))) { station in
                 Link(destination: URL(string: "youngmisterradio://play?id=\(station.id)")
                      ?? URL(string: "youngmisterradio://")!) {
-                    LogoView(data: data.logoImage(for: station), name: station.name, size: 52)
+                    LogoView(data: data.logoImage(for: station), name: station.name, size: 40)
                 }
                 .buttonStyle(.plain)
             }
