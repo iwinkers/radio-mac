@@ -12,23 +12,15 @@ final class Updater {
     static let shared = Updater()
 
     private static let repo = "iwinkers/radio-mac"
-    private static let latestURL =
-        URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
+    // 走 Releases 网页端点而非 api.github.com：匿名 API 有 60 次/小时/IP 限额，
+    // 多机共用出口 IP 很容易被限流 403；网页 latest 页不占 API 额度，302 落到 tag 页。
+    private static let latestPage =
+        URL(string: "https://github.com/\(repo)/releases/latest")!
 
     private let log = Logger(subsystem: "com.youngmister.radio", category: "updater")
 
     /// 自动更新开关（勾选后启动时静默检查更新）。
     @AppStorage("autoUpdateEnabled") var autoUpdate: Bool = false
-
-    private struct Release: Decodable {
-        let tagName: String
-        let name: String?
-        let body: String?
-        let htmlUrl: String
-        enum CodingKeys: String, CodingKey {
-            case tagName = "tag_name", name, body, htmlUrl = "html_url"
-        }
-    }
 
     private var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
@@ -38,22 +30,31 @@ final class Updater {
     func checkForUpdates(interactive: Bool) {
         Task {
             do {
-                var req = RadioHTTP.request(for: Self.latestURL)
+                var req = RadioHTTP.request(for: Self.latestPage)
                 // 更新检查强制忽略本地缓存，避免复用旧的 latest 响应导致误判为最新。
                 req.cachePolicy = .reloadIgnoringLocalCacheData
                 req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                 let (data, resp) = try await URLSession.shared.data(for: req)
-                guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                    let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
-                    log.error("更新检查 HTTP \(code)")
+                guard let http = resp as? HTTPURLResponse else {
                     throw UpdateError.network
                 }
-                let release = try JSONDecoder().decode(Release.self, from: data)
-                let latest = release.tagName
+                if http.statusCode == 403 || http.statusCode == 429 {
+                    log.error("更新接口限流 \(http.statusCode, privacy: .public)")
+                    throw UpdateError.rateLimited
+                }
+                guard http.statusCode == 200 else {
+                    let code = http.statusCode
+                    log.error("更新检查 HTTP \(code, privacy: .public)")
+                    throw UpdateError.network
+                }
+                guard let latest = Self.parseTag(from: data) else {
+                    throw UpdateError.parse
+                }
                 let cmp = compareVersion(latest, currentVersion)
                 log.info("更新检查 current=\(self.currentVersion, privacy: .public) latest=\(latest, privacy: .public) cmp=\(cmp)")
+                let releaseURL = "https://github.com/\(Self.repo)/releases/tag/\(latest)"
                 if cmp > 0 {
-                    showUpdateAlert(latest: latest, note: release.body, url: release.htmlUrl)
+                    showUpdateAlert(latest: latest, url: releaseURL)
                 } else if interactive {
                     showAlreadyLatest(latest: latest)
                 }
@@ -62,6 +63,23 @@ final class Updater {
                 if interactive { showFailure(error: error) }
             }
         }
+    }
+
+    /// 从 latest 页 HTML 解析发行标签（vX.Y.Z），优先 og:title / <title>，兜底全页首个版本号。
+    private static func parseTag(from data: Data) -> String? {
+        guard let html = String(data: data, encoding: .utf8) else { return nil }
+        let patterns = [
+            #"og:title"\s+content="Release\s+(v\d+\.\d+\.\d+)"#,
+            #"<title>Release\s+(v\d+\.\d+\.\d+)"#,
+            #"(v\d+\.\d+\.\d+)"#
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+                  let range = Range(match.range(at: 1), in: html) else { continue }
+            return String(html[range])
+        }
+        return nil
     }
 
     // MARK: - 版本比较
@@ -85,12 +103,11 @@ final class Updater {
 
     // MARK: - 弹窗
 
-    private func showUpdateAlert(latest: String, note: String?, url: String) {
+    private func showUpdateAlert(latest: String, url: String) {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "发现新版本 \(latest)"
-        let summary = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        alert.informativeText = summary.isEmpty ? "前往下载页面获取最新安装包。" : summary
+        alert.informativeText = "前往下载页面获取最新安装包。"
         alert.addButton(withTitle: "查看下载")
         alert.addButton(withTitle: "取消")
         let resp = alert.runModal()
@@ -112,7 +129,16 @@ final class Updater {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "检查更新失败"
-        alert.informativeText = "网络请求出错：\(error.localizedDescription)"
+        let message: String
+        switch error {
+        case UpdateError.rateLimited:
+            message = "更新服务繁忙（请求被限流），请稍后再试。"
+        case UpdateError.parse:
+            message = "无法解析线上更新信息，请稍后再试。"
+        default:
+            message = "网络请求出错，请检查网络后重试。"
+        }
+        alert.informativeText = message
         alert.addButton(withTitle: "好")
         alert.runModal()
     }
@@ -120,4 +146,6 @@ final class Updater {
 
 private enum UpdateError: Error {
     case network
+    case rateLimited
+    case parse
 }
