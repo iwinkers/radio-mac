@@ -619,6 +619,7 @@ struct RadioTabView: View {
             .modifier(ChipGlass(on: on))
         }
         .buttonStyle(.plain)
+        .focusable(false)
     }
 
     private var emptyState: some View {
