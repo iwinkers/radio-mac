@@ -73,31 +73,13 @@ struct RootView: View {
         }
         .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
         .sheet(isPresented: $showImport) { ImportLocalSheet() }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onOpenURL { url in
             guard url.scheme == "youngmisterradio", url.host == "play" else { return }
             let comp = URLComponents(url: url, resolvingAgainstBaseURL: false)
             guard let id = comp?.queryItems?.first(where: { $0.name == "id" })?.value,
                   let station = store.stations.first(where: { $0.id == id }) else { return }
             player.play(station)
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    Task { await store.refreshAll() }
-                } label: {
-                    Label("刷新", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(store.isBusy)
-                .help("刷新订阅电台与节目单")
-                if currentTab == .library {
-                    Button { showImport = true } label: {
-                        Label("导入本地", systemImage: "folder")
-                    }
-                    Button { showAdd = true } label: {
-                        Label("添加", systemImage: "plus")
-                    }
-                }
-            }
         }
     }
 
@@ -120,7 +102,7 @@ struct RootView: View {
             case .discover: DiscoverTabView(selection: $selected)
             case .radio: RadioTabView()
             case .fav: FavTabView()
-            case .library: LibraryTabView()
+            case .library: LibraryTabView(onImport: { showImport = true }, onAdd: { showAdd = true })
             }
         }
     }
@@ -334,6 +316,14 @@ struct BrandHeader: View {
                         .lineLimit(1)
                         .help("检查更新")
                         .onTapGesture { Updater.shared.checkForUpdates(interactive: true) }
+                    Button { Task { await store.refreshAll() } } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("刷新订阅电台与节目单")
+                    .disabled(store.isBusy)
                     Button { store.syncNow() } label: {
                         Image(systemName: syncIcon)
                             .font(.system(size: 12))
@@ -628,8 +618,8 @@ struct RadioTabView: View {
             Text("还没有订阅电台").font(.title3).fontWeight(.semibold)
             Text("通过电台列表链接订阅，支持 M3U、PLS、XSPF、ASX 或 JSON，\n节目单可使用 XMLTV 或 JSON 格式。")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            // 占位：空状态按钮由 RootView 工具栏承接
-            Text("从右上角添加或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
+            // 占位：订阅入口在「资料库」页
+            Text("可在「资料库」页添加或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(60)
@@ -664,6 +654,8 @@ struct LibraryTabView: View {
     @EnvironmentObject private var store: RadioStore
     @State private var editTarget: Subscription?
     @State private var deleteTarget: Subscription?
+    let onImport: () -> Void
+    let onAdd: () -> Void
 
     var body: some View {
         ScrollView {
@@ -689,10 +681,23 @@ struct LibraryTabView: View {
 
     private var subscriptionSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("订阅源 · \(store.subs.count)")
-                .font(.subheadline).fontWeight(.semibold)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
+            HStack(spacing: 8) {
+                Text("订阅源 · \(store.subs.count)")
+                    .font(.subheadline).fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button { onImport() } label: {
+                    Label("导入本地", systemImage: "folder")
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 13))
+                Button { onAdd() } label: {
+                    Label("添加", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 13))
+            }
+            .padding(.horizontal, 14)
             VStack(spacing: 0) {
                 ForEach(store.subs) { sub in
                     SubscriptionRowView(

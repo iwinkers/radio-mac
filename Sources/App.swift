@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.12.8"
+    private let appVersion = "1.12.9"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -38,7 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .frame(minWidth: 720, minHeight: 520)
         let host = NSHostingController(rootView: root)
         let window = NSWindow(contentViewController: host)
-        window.title = "少年先生的电台"
+        window.title = ""
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.setContentSize(NSSize(width: 860, height: 620))
         window.center()
         window.makeKeyAndOrderFront(nil)
