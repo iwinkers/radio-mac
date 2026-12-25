@@ -162,9 +162,8 @@ struct SidebarView: View {
 
     private func count(for tab: SidebarTab) -> Int {
         switch tab {
-        case .discover, .radio: return 0
+        case .discover, .radio, .library: return 0
         case .fav: return store.favs.count
-        case .library: return store.subs.count
         }
     }
 
