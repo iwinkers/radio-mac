@@ -88,6 +88,7 @@ struct RadioWidgetView: View {
                         recentRow
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 LogoView(data: nil, name: "电台", size: 128)
                 VStack(alignment: .leading, spacing: 4) {
@@ -98,9 +99,10 @@ struct RadioWidgetView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(12)
+        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .widgetURL(URL(string: "youngmisterradio://"))
         // 背景必须走闭包重载：ShapeStyle 重载在视图归档阶段不被识别为背景层，会被判 missing
