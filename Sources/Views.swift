@@ -60,15 +60,15 @@ struct RootView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            NavigationSplitView {
-                SidebarView(selection: $selected, search: $search)
-                    .navigationSplitViewColumnWidth(246)
-            } detail: {
+        NavigationSplitView {
+            SidebarView(selection: $selected, search: $search)
+                .navigationSplitViewColumnWidth(246)
+        } detail: {
+            VStack(spacing: 0) {
                 detailView
-            }
-            if player.current != nil {
-                PlayerBar()
+                if player.current != nil {
+                    PlayerBar()
+                }
             }
         }
         .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
@@ -844,38 +844,35 @@ struct PlayerBar: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 12) {
-                LogoView(url: player.current?.logo ?? "", size: 46)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(player.current?.name ?? "未在播放")
-                        .font(.headline).lineLimit(1)
-                    Text(epgLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                Button {
-                    if let s = player.current { store.toggleFav(s) }
-                } label: {
-                    Image(systemName: store.favs.contains(player.current?.id ?? "") ? "star.fill" : "star")
-                        .foregroundStyle(store.favs.contains(player.current?.id ?? "") ? .orange : .secondary)
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-                HStack(spacing: 6) {
-                    Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
-                    Slider(value: $player.volume, in: 0...1).frame(width: 90)
-                }
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 30))
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
+        HStack(spacing: 12) {
+            LogoView(url: player.current?.logo ?? "", size: 46)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.current?.name ?? "未在播放")
+                    .font(.headline).lineLimit(1)
+                Text(epgLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(Color(.windowBackgroundColor))
+            Spacer()
+            Button {
+                if let s = player.current { store.toggleFav(s) }
+            } label: {
+                Image(systemName: store.favs.contains(player.current?.id ?? "") ? "star.fill" : "star")
+                    .foregroundStyle(store.favs.contains(player.current?.id ?? "") ? .orange : .secondary)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            HStack(spacing: 6) {
+                Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
+                Slider(value: $player.volume, in: 0...1).frame(width: 90)
+            }
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 30))
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
         }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.ultraThinMaterial)
     }
 }
 
