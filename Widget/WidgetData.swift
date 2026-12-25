@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 // MARK: - 时间解析（与主 App 口径一致的精简副本）
 
@@ -67,17 +68,68 @@ struct WidgetData {
             return try? Data(contentsOf: support.appendingPathComponent(name))
         }
 
+        var diag: [String] = [Date().description]
+        diag.append("docs=\(docs.path)")
+        diag.append("support=\(support.path)")
+
         var snapshot: RadioSnapshot?
-        if let d = read("radio.json"),
-           let snap = try? JSONDecoder().decode(RadioSnapshot.self, from: d) {
-            snapshot = snap
+        if let d = read("radio.json") {
+            diag.append("radio bytes=\(d.count)")
+            do {
+                let s = try JSONDecoder().decode(RadioSnapshot.self, from: d)
+                snapshot = s
+                diag.append("radio OK stations=\(s.stations.count) favs=\(s.favs.count) epgName=\(s.epg.byName.count)")
+            } catch {
+                diag.append("radio DECODE FAIL: \(error)")
+            }
+        } else {
+            diag.append("radio MISSING")
         }
 
         var playback: PlaybackState?
-        if let d = read("playback.json"),
-           let pb = try? JSONDecoder().decode(PlaybackState.self, from: d) {
-            playback = pb
+        if let d = read("playback.json") {
+            diag.append("playback bytes=\(d.count)")
+            do {
+                let p = try JSONDecoder().decode(PlaybackState.self, from: d)
+                playback = p
+                diag.append("playback OK currentId=\(p.currentId ?? "nil") playing=\(p.isPlaying) recent=\(p.recentIds?.count ?? -1)")
+            } catch {
+                diag.append("playback DECODE FAIL: \(error)")
+            }
+        } else {
+            diag.append("playback MISSING")
         }
+
+        if let snap = snapshot, let id = playback?.currentId,
+           let st = snap.stations.first(where: { $0.id == id }) {
+            diag.append("current match=\(st.name)")
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let pw = getpwuid(getuid())
+            let realHome = pw.map { String(cString: $0.pointee.pw_dir) } ?? "?"
+            diag.append("homeDir=\(home.path) NSHome=\(NSHomeDirectory()) realHome=\(realHome)")
+            let key = st.logo.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let u = URL(string: key) {
+                let digest = SHA256.hash(data: Data(u.absoluteString.utf8))
+                let name = digest.compactMap { String(format: "%02x", $0) }.joined()
+                let cands = [
+                    fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                        .appendingPathComponent("电台/logos", isDirectory: true),
+                    URL(fileURLWithPath: realHome)
+                        .appendingPathComponent("Library/Application Support/电台/logos", isDirectory: true)
+                ]
+                for dir in cands {
+                    let f = dir.appendingPathComponent(name)
+                    let exists = fm.fileExists(atPath: f.path)
+                    let data = (try? Data(contentsOf: f))?.count ?? -1
+                    diag.append("logo dir=\(dir.path) exists=\(exists) bytes=\(data)")
+                }
+            } else {
+                diag.append("logo URL parse fail")
+            }
+        }
+        try? diag.joined(separator: "\n").write(
+            to: docs.appendingPathComponent("widget_debug.txt"),
+            atomically: true, encoding: .utf8)
 
         return WidgetData(snapshot: snapshot, playback: playback)
     }
@@ -140,14 +192,25 @@ struct WidgetData {
     }
 
     /// 本地台标缓存（与主 App LogoCache 同一哈希规则）。
+    /// 优先读 appex 容器内缓存；兜底经 getpwuid 取真实用户主目录，直读主 App 缓存目录（沙盒只读例外 `/`）。
     func logoImage(for station: RadioStation) -> Data? {
         guard let key = station.logo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : station.logo,
               let url = URL(string: key) else { return nil }
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
         let name = digest.compactMap { String(format: "%02x", $0) }.joined()
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("电台/logos", isDirectory: true)
-        let file = dir.appendingPathComponent(name)
-        return try? Data(contentsOf: file)
+        var dirs = [
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("电台/logos", isDirectory: true)
+        ]
+        if let pw = getpwuid(getuid()) {
+            let realHome = String(cString: pw.pointee.pw_dir)
+            dirs.append(URL(fileURLWithPath: realHome)
+                .appendingPathComponent("Library/Application Support/电台/logos", isDirectory: true))
+        }
+        for dir in dirs {
+            let file = dir.appendingPathComponent(name)
+            if let d = try? Data(contentsOf: file) { return d }
+        }
+        return nil
     }
 }

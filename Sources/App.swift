@@ -4,7 +4,16 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.12.17"
+    private let appVersion = "1.12.18"
+
+    private static let frameAutosaveName = "MainWindow"
+
+    /// 记录下的 frame 是否仍落在某块屏幕上（外接屏拔掉后不把窗口丢到看不见的地方）
+    static func frameIsOnScreen(_ frame: NSRect) -> Bool {
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        guard !screens.isEmpty else { return true }
+        return screens.contains { $0.intersects(frame) }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -14,6 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMainWindow()
 
         status = StatusBarController()
+
+        // 关窗口（不退出 App）时也把当前尺寸记下来
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                               object: nil, queue: .main) { [weak self] note in
+            guard let w = note.object as? NSWindow, w === self?.mainWindow else { return }
+            w.saveFrame(usingName: Self.frameAutosaveName)
+        }
 
         if Updater.shared.autoUpdate {
             Task { @MainActor in
@@ -25,6 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// 退出前主动落盘一次
+    func applicationWillTerminate(_ notification: Notification) {
+        mainWindow?.saveFrame(usingName: Self.frameAutosaveName)
     }
 
     // MARK: - 主窗口
@@ -51,8 +72,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
         window.minSize = NSSize(width: 720, height: 520)
-        window.setContentSize(NSSize(width: 860, height: 620))
-        window.center()
+        // 记住上次关闭时的窗口大小与位置；没有可用记录时才用默认尺寸并居中
+        let restored = window.setFrameUsingName(Self.frameAutosaveName)
+        window.setFrameAutosaveName(Self.frameAutosaveName)
+        if !restored || window.frame.width < window.minSize.width
+            || window.frame.height < window.minSize.height || !Self.frameIsOnScreen(window.frame) {
+            window.setContentSize(NSSize(width: 860, height: 620))
+            window.center()
+        }
         window.makeKeyAndOrderFront(nil)
         mainWindow = window
     }
