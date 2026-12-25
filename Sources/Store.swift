@@ -7,6 +7,13 @@ final class RadioStore: ObservableObject {
     @Published var subs: [Subscription] = []
     @Published var stations: [RadioStation] = []
     @Published var favs: Set<String> = []
+    /// 收藏电台的手动顺序（favOrder 内的 id 均属于 favs）。
+    @Published var favOrder: [String] = []
+    /// 收藏页当前排序方式。
+    @Published var favSort: FavSort = {
+        if let raw = UserDefaults.standard.string(forKey: "favSort"), let s = FavSort(rawValue: raw) { return s }
+        return .custom
+    }()
     @Published var epg: EPGStore = EPGStore(byId: [:], byName: [:])
     @Published var activeFilter: String = "all"
     @Published var search = ""
@@ -38,6 +45,7 @@ final class RadioStore: ObservableObject {
         subs = snap.subs
         stations = snap.stations
         favs = Set(snap.favs)
+        favOrder = (snap.favOrder ?? []).filter { favs.contains($0) }
         epg = snap.epg
         refreshLogoCache()
     }
@@ -50,7 +58,7 @@ final class RadioStore: ObservableObject {
     }
 
     private func save() {
-        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), epg: epg)
+        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), favOrder: favOrder, epg: epg)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: dbURL)
         // 同步一份到小组件容器 Documents，供沙盒内桌面小组件读取
@@ -61,7 +69,7 @@ final class RadioStore: ObservableObject {
 
     // MARK: iCloud 同步
 
-    /// 合并云端快照到本地：收藏取并集，订阅按 URL 去重合并。
+    /// 合并云端快照到本地：收藏取并集，顺序以本地优先、远程新增追加，订阅按 URL 去重合并。
     private func mergeFromCloud() {
         guard let remote = cloud.pull() else {
             if !cloud.isAvailable { cloud.state = .unavailable }
@@ -69,9 +77,20 @@ final class RadioStore: ObservableObject {
         }
         remoteMtime = cloud.remoteModificationDate()
         favs.formUnion(remote.favs)
+        favOrder = mergeFavOrder(local: favOrder, remote: remote.favOrder)
         subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
         refreshLogoCache()
         save()
+    }
+
+    /// 合并收藏顺序：保留本地已有顺序，远程多出的收藏追加到末尾，剔除已取消收藏的项。
+    private func mergeFavOrder(local: [String], remote: [String]) -> [String] {
+        var order = local.filter { favs.contains($0) }
+        var seen = Set(order)
+        for id in remote where favs.contains(id) && !seen.contains(id) {
+            order.append(id); seen.insert(id)
+        }
+        return order
     }
 
     /// 防抖推送本地收藏与订阅源到 iCloud Drive。
@@ -80,7 +99,7 @@ final class RadioStore: ObservableObject {
         pushTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
-            self.cloud.push(subs: self.subs, favs: self.favs)
+            self.cloud.push(subs: self.subs, favs: self.favs, favOrder: self.favOrder)
             self.remoteMtime = self.cloud.remoteModificationDate()
         }
     }
@@ -103,9 +122,10 @@ final class RadioStore: ObservableObject {
     /// 手动立即双向同步。
     func syncNow() {
         cloud.state = .syncing
-        cloud.push(subs: subs, favs: favs)
+        cloud.push(subs: subs, favs: favs, favOrder: favOrder)
         if let remote = cloud.pull() {
             favs.formUnion(remote.favs)
+            favOrder = mergeFavOrder(local: favOrder, remote: remote.favOrder)
             subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
             refreshLogoCache()
             save()
@@ -265,7 +285,25 @@ final class RadioStore: ObservableObject {
     // MARK: 收藏
 
     func toggleFav(_ station: RadioStation) {
-        if favs.contains(station.id) { favs.remove(station.id) } else { favs.insert(station.id) }
+        if favs.contains(station.id) {
+            favs.remove(station.id)
+            favOrder.removeAll { $0 == station.id }
+        } else {
+            favs.insert(station.id)
+            if !favOrder.contains(station.id) { favOrder.append(station.id) }
+        }
+        save()
+    }
+
+    /// 切换收藏页排序方式并持久化。
+    func setFavSort(_ sort: FavSort) {
+        favSort = sort
+        UserDefaults.standard.set(sort.rawValue, forKey: "favSort")
+    }
+
+    /// 手动拖拽调整收藏顺序（仅在手动排序模式下调用）。
+    func moveFav(from source: IndexSet, to destination: Int) {
+        favOrder.move(fromOffsets: source, toOffset: destination)
         save()
     }
 
@@ -300,6 +338,22 @@ final class RadioStore: ObservableObject {
 
     var favStations: [RadioStation] {
         stations.filter { favs.contains($0.id) }
+    }
+
+    /// 按当前收藏排序方式返回的收藏电台；分类分组由视图层分组处理。
+    var orderedFavStations: [RadioStation] {
+        let fav = favStations
+        switch favSort {
+        case .custom:
+            let byId = Dictionary(uniqueKeysWithValues: fav.map { ($0.id, $0) })
+            let ordered = favOrder.compactMap { byId[$0] }
+            let tail = fav.filter { !favOrder.contains($0.id) }
+            return ordered + tail
+        case .name:
+            return fav.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        case .group:
+            return fav
+        }
     }
 
     func grouped(_ list: [RadioStation]) -> [(name: String, items: [RadioStation])] {

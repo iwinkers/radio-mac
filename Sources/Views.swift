@@ -642,19 +642,119 @@ struct FavTabView: View {
     @EnvironmentObject private var store: RadioStore
 
     var body: some View {
-        if store.favStations.isEmpty {
-            VStack(spacing: 12) {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 44)).foregroundStyle(.secondary)
-                Text("还没有收藏电台").font(.title3).fontWeight(.semibold)
-                Text("在广播列表里把喜欢的电台收藏到这里。")
-                    .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            if store.favStations.isEmpty {
+                emptyState
+            } else {
+                sortChips
+                content
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(60)
-        } else {
-            StationListView(stations: store.favStations)
         }
+        .navigationTitle("")
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "star.fill")
+                .font(.system(size: 44)).foregroundStyle(.secondary)
+            Text("还没有收藏电台").font(.title3).fontWeight(.semibold)
+            Text("在广播列表里把喜欢的电台收藏到这里。")
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(60)
+    }
+
+    private var sortChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(FavSort.allCases) { sort in
+                    chip(sort)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+    }
+
+    private func chip(_ sort: FavSort) -> some View {
+        let on = store.favSort == sort
+        return Button {
+            store.setFavSort(sort)
+        } label: {
+            HStack(spacing: 6) {
+                Text(sort.title).font(.system(size: 15, weight: on ? .semibold : .regular))
+                if sort == .custom {
+                    Image(systemName: "hand.draw")
+                        .font(.system(size: 12, weight: .medium))
+                }
+            }
+            .padding(.horizontal, 18).padding(.vertical, 11)
+            .foregroundStyle(on ? .white : .primary)
+            .background {
+                if on {
+                    Capsule().fill(Color.accentColor)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                }
+            }
+            .modifier(ChipGlass(on: on))
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch store.favSort {
+        case .custom:
+            FavList(stations: store.orderedFavStations, reorderable: true)
+        case .name:
+            FavList(stations: store.orderedFavStations, reorderable: false)
+        case .group:
+            StationListView(stations: store.orderedFavStations)
+        }
+    }
+}
+
+/// 收藏页可重排行列表；reorderable 为 true 时支持拖拽调整顺序。
+struct FavList: View {
+    @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
+    let stations: [RadioStation]
+    let reorderable: Bool
+
+    var body: some View {
+        List {
+            rows
+        }
+        .listStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var rows: some View {
+        if reorderable {
+            ForEach(stations) { station in
+                row(station)
+            }
+            .onMove(perform: store.moveFav)
+        } else {
+            ForEach(stations) { station in
+                row(station)
+            }
+        }
+    }
+
+    private func row(_ station: RadioStation) -> some View {
+        StationRow(
+            station: station,
+            playing: player.current?.id == station.id,
+            fav: true,
+            onTap: { player.play(station) },
+            onFav: { store.toggleFav(station) })
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
     }
 }
 
