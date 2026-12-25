@@ -865,8 +865,9 @@ struct PlayerBar: View {
                 Slider(value: $player.volume, in: 0...1).frame(width: 90)
             }
             Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 30))
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
             .focusable(false)
