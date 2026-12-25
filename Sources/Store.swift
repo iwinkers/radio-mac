@@ -53,6 +53,9 @@ final class RadioStore: ObservableObject {
         let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), epg: epg)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: dbURL)
+        // 同步一份到小组件容器 Documents，供沙盒内桌面小组件读取
+        try? FileManager.default.createDirectory(at: PlaybackStore.containerDocs, withIntermediateDirectories: true)
+        try? data.write(to: PlaybackStore.containerDocs.appendingPathComponent("radio.json"), options: .atomic)
         scheduleCloudPush()
     }
 

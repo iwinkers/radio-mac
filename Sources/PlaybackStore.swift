@@ -8,11 +8,19 @@ struct PlaybackState: Codable {
 }
 
 enum PlaybackStore {
+    static let widgetBundleID = "com.youngmister.radio.widget"
+
     static var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("电台", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base.appendingPathComponent("playback.json")
+    }
+
+    /// 主 App 视角：小组件 appex 容器 Documents，供沙盒内小组件读取。
+    static var containerDocs: URL {
+        URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Containers/\(widgetBundleID)/Data/Documents")
     }
 
     static func load() -> PlaybackState {
@@ -27,5 +35,10 @@ enum PlaybackStore {
         let state = PlaybackState(currentId: currentId, isPlaying: isPlaying)
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
+        // 主 App（非 appex 进程）同步一份到小组件容器
+        if Bundle.main.bundleIdentifier != widgetBundleID {
+            try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
+            try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
+        }
     }
 }

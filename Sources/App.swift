@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.12.5"
+    private let appVersion = "1.12.6"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)

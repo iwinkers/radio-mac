@@ -67,8 +67,9 @@ struct RadioWidgetView: View {
         }
         .padding(16)
         .widgetURL(URL(string: "youngmisterradio://"))
+        // 背景必须走闭包重载：ShapeStyle 重载在视图归档阶段不被识别为背景层，会被判 missing
         .containerBackground(for: .widget) {
-            Color(.windowBackgroundColor)
+            Color.clear
         }
     }
 

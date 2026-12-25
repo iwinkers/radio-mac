@@ -55,18 +55,27 @@ struct WidgetData {
     let playback: PlaybackState?
 
     static func load() -> WidgetData {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let base = support.appendingPathComponent("电台", isDirectory: true)
+        let fm = FileManager.default
+        // appex 沙盒内 documentDirectory 即自身容器 Documents（主 App 同步写入）；
+        // 兜底 applicationSupport/电台（主 App 直跑场景）。
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("电台", isDirectory: true)
+
+        func read(_ name: String) -> Data? {
+            if let d = try? Data(contentsOf: docs.appendingPathComponent(name)) { return d }
+            return try? Data(contentsOf: support.appendingPathComponent(name))
+        }
 
         var snapshot: RadioSnapshot?
-        if let data = try? Data(contentsOf: base.appendingPathComponent("radio.json")),
-           let snap = try? JSONDecoder().decode(RadioSnapshot.self, from: data) {
+        if let d = read("radio.json"),
+           let snap = try? JSONDecoder().decode(RadioSnapshot.self, from: d) {
             snapshot = snap
         }
 
         var playback: PlaybackState?
-        if let data = try? Data(contentsOf: base.appendingPathComponent("playback.json")),
-           let pb = try? JSONDecoder().decode(PlaybackState.self, from: data) {
+        if let d = read("playback.json"),
+           let pb = try? JSONDecoder().decode(PlaybackState.self, from: d) {
             playback = pb
         }
 
