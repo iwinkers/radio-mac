@@ -586,7 +586,7 @@ struct RadioTabView: View {
 
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(spacing: 14) {
                 ForEach(store.subs) { sub in
                     chip(id: sub.id, label: sub.name,
                          count: store.stations.filter { $0.subId == sub.id }.count)
@@ -594,7 +594,8 @@ struct RadioTabView: View {
             }
             .padding(.horizontal, 16)
         }
-        .padding(.bottom, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
     }
 
     private func chip(id: String, label: String, count: Int) -> some View {
@@ -606,7 +607,7 @@ struct RadioTabView: View {
                 Text(label).font(.system(size: 15, weight: on ? .semibold : .regular))
                 Text("\(count)").font(.system(size: 13, weight: .medium)).opacity(0.75)
             }
-            .padding(.horizontal, 16).padding(.vertical, 9)
+            .padding(.horizontal, 18).padding(.vertical, 11)
             .foregroundStyle(on ? .white : .primary)
             .background {
                 if on {
