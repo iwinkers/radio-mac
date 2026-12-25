@@ -147,7 +147,8 @@ struct RadioWidgetView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(8)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .widgetURL(URL(string: "youngmisterradio://"))
         // 背景必须走闭包重载：ShapeStyle 重载在视图归档阶段不被识别为背景层，会被判 missing
