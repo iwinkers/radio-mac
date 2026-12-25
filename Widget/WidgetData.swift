@@ -68,68 +68,17 @@ struct WidgetData {
             return try? Data(contentsOf: support.appendingPathComponent(name))
         }
 
-        var diag: [String] = [Date().description]
-        diag.append("docs=\(docs.path)")
-        diag.append("support=\(support.path)")
-
         var snapshot: RadioSnapshot?
-        if let d = read("radio.json") {
-            diag.append("radio bytes=\(d.count)")
-            do {
-                let s = try JSONDecoder().decode(RadioSnapshot.self, from: d)
-                snapshot = s
-                diag.append("radio OK stations=\(s.stations.count) favs=\(s.favs.count) epgName=\(s.epg.byName.count)")
-            } catch {
-                diag.append("radio DECODE FAIL: \(error)")
-            }
-        } else {
-            diag.append("radio MISSING")
+        if let d = read("radio.json"),
+           let snap = try? JSONDecoder().decode(RadioSnapshot.self, from: d) {
+            snapshot = snap
         }
 
         var playback: PlaybackState?
-        if let d = read("playback.json") {
-            diag.append("playback bytes=\(d.count)")
-            do {
-                let p = try JSONDecoder().decode(PlaybackState.self, from: d)
-                playback = p
-                diag.append("playback OK currentId=\(p.currentId ?? "nil") playing=\(p.isPlaying) recent=\(p.recentIds?.count ?? -1)")
-            } catch {
-                diag.append("playback DECODE FAIL: \(error)")
-            }
-        } else {
-            diag.append("playback MISSING")
+        if let d = read("playback.json"),
+           let pb = try? JSONDecoder().decode(PlaybackState.self, from: d) {
+            playback = pb
         }
-
-        if let snap = snapshot, let id = playback?.currentId,
-           let st = snap.stations.first(where: { $0.id == id }) {
-            diag.append("current match=\(st.name)")
-            let home = FileManager.default.homeDirectoryForCurrentUser
-            let pw = getpwuid(getuid())
-            let realHome = pw.map { String(cString: $0.pointee.pw_dir) } ?? "?"
-            diag.append("homeDir=\(home.path) NSHome=\(NSHomeDirectory()) realHome=\(realHome)")
-            let key = st.logo.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let u = URL(string: key) {
-                let digest = SHA256.hash(data: Data(u.absoluteString.utf8))
-                let name = digest.compactMap { String(format: "%02x", $0) }.joined()
-                let cands = [
-                    fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                        .appendingPathComponent("电台/logos", isDirectory: true),
-                    URL(fileURLWithPath: realHome)
-                        .appendingPathComponent("Library/Application Support/电台/logos", isDirectory: true)
-                ]
-                for dir in cands {
-                    let f = dir.appendingPathComponent(name)
-                    let exists = fm.fileExists(atPath: f.path)
-                    let data = (try? Data(contentsOf: f))?.count ?? -1
-                    diag.append("logo dir=\(dir.path) exists=\(exists) bytes=\(data)")
-                }
-            } else {
-                diag.append("logo URL parse fail")
-            }
-        }
-        try? diag.joined(separator: "\n").write(
-            to: docs.appendingPathComponent("widget_debug.txt"),
-            atomically: true, encoding: .utf8)
 
         return WidgetData(snapshot: snapshot, playback: playback)
     }
