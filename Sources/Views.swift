@@ -872,12 +872,12 @@ struct PlayerBar: View {
             .buttonStyle(.plain)
             .focusable(false)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .clipShape(Capsule())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 }
 
