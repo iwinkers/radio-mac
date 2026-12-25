@@ -5,6 +5,8 @@ import Foundation
 struct PlaybackState: Codable {
     var currentId: String?
     var isPlaying: Bool
+    /// 最近收听的电台顺序（最新在前）；旧版本持久化可能缺失，按空数组处理。
+    var recentIds: [String]?
 }
 
 enum PlaybackStore {
@@ -26,13 +28,16 @@ enum PlaybackStore {
     static func load() -> PlaybackState {
         guard let data = try? Data(contentsOf: fileURL),
               let state = try? JSONDecoder().decode(PlaybackState.self, from: data) else {
-            return PlaybackState(currentId: nil, isPlaying: false)
+            return PlaybackState(currentId: nil, isPlaying: false, recentIds: nil)
         }
         return state
     }
 
-    static func save(currentId: String?, isPlaying: Bool) {
-        let state = PlaybackState(currentId: currentId, isPlaying: isPlaying)
+    static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil) {
+        // 未显式传 recentIds 时保留已有历史，避免暂停/停止时清空收听记录。
+        let existing = load()
+        let state = PlaybackState(currentId: currentId, isPlaying: isPlaying,
+                                  recentIds: recentIds ?? existing.recentIds)
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
         // 主 App（非 appex 进程）同步一份到小组件容器

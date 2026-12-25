@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.12.14"
+    private let appVersion = "1.12.15"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -109,11 +109,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func open(_ url: URL) {
         guard url.scheme == "youngmisterradio" else { return }
-        guard url.host == "play",
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let id = components.queryItems?.first(where: { $0.name == "id" })?.value,
-              let station = RadioStore.shared.stations.first(where: { $0.id == id }) else { return }
-        PlayerManager.shared.play(station)
+        switch url.host {
+        case "toggle":
+            // Widget 右上角暂停/继续当前电台（无播放内容时安全忽略）。
+            PlayerManager.shared.toggle()
+        case "play":
+            guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let id = components.queryItems?.first(where: { $0.name == "id" })?.value,
+                  let station = RadioStore.shared.stations.first(where: { $0.id == id }) else { return }
+            PlayerManager.shared.play(station)
+        default:
+            return
+        }
     }
 }
 

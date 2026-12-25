@@ -94,6 +94,19 @@ struct WidgetData {
         return snap.stations.filter { snap.favs.contains($0.id) }
     }
 
+    /// 最近收听的其他电台（按收听时间倒序，排除当前正在播放的），供 Widget 底部小台标。
+    var recentStations: [RadioStation] {
+        guard let snap = snapshot, let ids = playback?.recentIds else { return [] }
+        let currentId = playback?.currentId
+        return ids.compactMap { id in snap.stations.first { $0.id == id } }
+            .filter { $0.id != currentId }
+    }
+
+    /// 分组显示名，与主 App 口径一致（空分组归为“其它”）。
+    func groupName(_ station: RadioStation) -> String {
+        station.group.trimmingCharacters(in: .whitespaces).isEmpty ? "其它" : station.group
+    }
+
     func programs(for station: RadioStation) -> [ProgramItem] {
         guard let snap = snapshot else { return [] }
         let base = Date()

@@ -39,7 +39,12 @@ final class PlayerManager: ObservableObject {
         }
         player.play()
         isPlaying = true
-        PlaybackStore.save(currentId: station.id, isPlaying: true)
+        // 最近收听历史：当前电台置顶去重，限长 20 条，供 Widget 底部小台标使用。
+        var recent = PlaybackStore.load().recentIds ?? []
+        recent.removeAll { $0 == station.id }
+        recent.insert(station.id, at: 0)
+        if recent.count > 20 { recent = Array(recent.prefix(20)) }
+        PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent)
     }
 
     func toggle() {
