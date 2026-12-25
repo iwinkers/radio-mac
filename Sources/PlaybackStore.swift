@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import WidgetKit
 
 /// 当前播放状态的轻量持久化，供桌面 Widget 跨进程读取。
 /// 独立于主快照 radio.json，避免影响既有解码链路。
@@ -7,6 +9,8 @@ struct PlaybackState: Codable {
     var isPlaying: Bool
     /// 最近收听的电台顺序（最新在前）；旧版本持久化可能缺失，按空数组处理。
     var recentIds: [String]?
+    /// 当前电台台标主色（#RRGGBB），由主 App 计算后写入，供 Widget 按钮配色。
+    var accentHex: String?
 }
 
 enum PlaybackStore {
@@ -28,22 +32,54 @@ enum PlaybackStore {
     static func load() -> PlaybackState {
         guard let data = try? Data(contentsOf: fileURL),
               let state = try? JSONDecoder().decode(PlaybackState.self, from: data) else {
-            return PlaybackState(currentId: nil, isPlaying: false, recentIds: nil)
+            return PlaybackState(currentId: nil, isPlaying: false, recentIds: nil, accentHex: nil)
         }
         return state
     }
 
-    static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil) {
+    static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil,
+                     accentHex: String? = nil) {
         // 未显式传 recentIds 时保留已有历史，避免暂停/停止时清空收听记录。
         let existing = load()
         let state = PlaybackState(currentId: currentId, isPlaying: isPlaying,
-                                  recentIds: recentIds ?? existing.recentIds)
+                                  recentIds: recentIds ?? existing.recentIds,
+                                  accentHex: accentHex ?? existing.accentHex)
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
-        // 主 App（非 appex 进程）同步一份到小组件容器
+        // 主 App（非 appex 进程）同步一份到小组件容器，并通知组件立即刷新时间线。
         if Bundle.main.bundleIdentifier != widgetBundleID {
             try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
             try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
+            WidgetCenter.shared.reloadAllTimelines()
         }
+    }
+
+    /// 从台标图提取有代表性的彩色（过滤白底与灰黑），返回 #RRGGBB；提取不到时返回 nil。
+    static func accentHex(for data: Data?) -> String? {
+        guard let data, let ns = NSImage(data: data),
+              let cg = ns.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        let w = 16, h = 16
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let buf = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let raw = buf.data else { return nil }
+        let ptr = raw.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        buf.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var rSum = 0, gSum = 0, bSum = 0, n = 0
+        for i in 0..<(w * h) {
+            let r = ptr[i * 4], g = ptr[i * 4 + 1], b = ptr[i * 4 + 2], a = ptr[i * 4 + 3]
+            if a < 128 { continue }
+            let rf = Double(r) / 255, gf = Double(g) / 255, bf = Double(b) / 255
+            let mx = max(rf, max(gf, bf)), mn = min(rf, min(gf, bf))
+            let sat = mx == 0 ? 0 : (mx - mn) / mx
+            if mx > 0.88 && sat < 0.18 { continue }  // 白底/浅色
+            if sat < 0.12 { continue }                 // 灰黑
+            rSum += Int(r); gSum += Int(g); bSum += Int(b); n += 1
+        }
+        guard n > 0 else { return nil }
+        return String(format: "#%02X%02X%02X", rSum / n, gSum / n, bSum / n)
     }
 }

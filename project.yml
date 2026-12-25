@@ -18,8 +18,8 @@ targets:
         CFBundleDisplayName: 少年先生的电台
         CFBundleName: Radio
         CFBundleIconName: AppIcon
-        CFBundleShortVersionString: "1.12.21"
-        CFBundleVersion: "46"
+        CFBundleShortVersionString: "1.12.22"
+        CFBundleVersion: "47"
         LSApplicationCategoryType: public.app-category.music
         LSMinimumSystemVersion: "15.0"
         NSAppTransportSecurity:
@@ -45,6 +45,7 @@ targets:
     dependencies:
       - target: RadioWidget
         embed: true
+      - sdk: WidgetKit.framework
 
   RadioWidget:
     type: app-extension
@@ -58,8 +59,8 @@ targets:
       properties:
         CFBundleDisplayName: 少年先生的电台
         CFBundleName: RadioWidget
-        CFBundleShortVersionString: "1.12.21"
-        CFBundleVersion: "46"
+        CFBundleShortVersionString: "1.12.22"
+        CFBundleVersion: "47"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

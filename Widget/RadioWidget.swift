@@ -1,5 +1,50 @@
 import WidgetKit
 import SwiftUI
+import AppKit
+
+// MARK: - 颜色
+
+extension NSColor {
+    convenience init?(hex: String?) {
+        guard var s = hex?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = Int(s, radix: 16) else { return nil }
+        self.init(red: CGFloat((v >> 16) & 0xff) / 255,
+                  green: CGFloat((v >> 8) & 0xff) / 255,
+                  blue: CGFloat(v & 0xff) / 255,
+                  alpha: 1)
+    }
+}
+
+/// 预渲染按钮位图：圆底淡主色 + 实心播放/暂停图形，original 模式避免被 Link 按模板染色。
+private func buttonGlyphImage(isPlaying: Bool, color: NSColor) -> NSImage {
+    let size = NSSize(width: 38, height: 38)
+    let img = NSImage(size: size)
+    img.lockFocus()
+    color.withAlphaComponent(0.12).setFill()
+    NSBezierPath(ovalIn: NSRect(origin: .zero, size: size)).fill()
+    color.setFill()
+    if isPlaying {
+        let barW: CGFloat = 4, barH: CGFloat = 15, gap: CGFloat = 4
+        let totalW = barW * 2 + gap
+        let x0 = (size.width - totalW) / 2
+        let y0 = (size.height - barH) / 2
+        for i in 0..<2 {
+            let r = NSRect(x: x0 + CGFloat(i) * (barW + gap), y: y0, width: barW, height: barH)
+            NSBezierPath(roundedRect: r, xRadius: 1.5, yRadius: 1.5).fill()
+        }
+    } else {
+        let tx: CGFloat = 12, ty: CGFloat = 11, tw: CGFloat = 14, th: CGFloat = 16
+        let tri = NSBezierPath()
+        tri.move(to: NSPoint(x: tx, y: ty))
+        tri.line(to: NSPoint(x: tx, y: ty + th))
+        tri.line(to: NSPoint(x: tx + tw, y: ty + th / 2))
+        tri.close()
+        tri.fill()
+    }
+    img.unlockFocus()
+    return img
+}
 
 // MARK: - 时间线条目
 
@@ -61,7 +106,7 @@ struct RadioWidgetView: View {
     var body: some View {
         HStack(spacing: 14) {
             if let station = data.current {
-                LogoView(data: data.logoImage(for: station), name: station.name, size: 128)
+                LogoView(data: data.logoImage(for: station), name: station.name, size: 132)
                 let prog = data.currentNext(for: station)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 12) {
@@ -90,7 +135,7 @@ struct RadioWidgetView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                LogoView(data: nil, name: "电台", size: 128)
+                LogoView(data: nil, name: "电台", size: 132)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("未在播放")
                         .font(.title3.weight(.semibold))
@@ -102,7 +147,7 @@ struct RadioWidgetView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(10)
+        .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .widgetURL(URL(string: "youngmisterradio://"))
         // 背景必须走闭包重载：ShapeStyle 重载在视图归档阶段不被识别为背景层，会被判 missing
@@ -125,21 +170,19 @@ struct RadioWidgetView: View {
         }
     }
 
-    /// 右上角圆形播放/暂停按钮：在播显示暂停、未播显示播放。
+    /// 右上角圆形播放/暂停按钮：在播显示暂停、未播显示播放；配色跟随当前电台台标主色。
     private func playToggleButton(station: RadioStation) -> some View {
         let isPlaying = data.isPlaying
+        let accent = NSColor(hex: data.playback?.accentHex) ?? .controlAccentColor
+        let glyph = buttonGlyphImage(isPlaying: isPlaying, color: accent)
         let url = isPlaying
             ? URL(string: "youngmisterradio://toggle")
             : URL(string: "youngmisterradio://play?id=\(station.id)")
         return Link(destination: url ?? URL(string: "youngmisterradio://")!) {
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor.opacity(0.12))
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-            }
-            .frame(width: 38, height: 38)
+            Image(nsImage: glyph)
+                .resizable()
+                .renderingMode(.original)
+                .frame(width: 38, height: 38)
         }
         .buttonStyle(.plain)
     }

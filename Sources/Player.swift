@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import CryptoKit
 
 @MainActor
 final class PlayerManager: ObservableObject {
@@ -44,7 +45,19 @@ final class PlayerManager: ObservableObject {
         recent.removeAll { $0 == station.id }
         recent.insert(station.id, at: 0)
         if recent.count > 20 { recent = Array(recent.prefix(20)) }
-        PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent)
+        let hex = PlaybackStore.accentHex(for: logoCachedData(station))
+        PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent, accentHex: hex)
+    }
+
+    /// 读取本地台标缓存原图，用于计算按钮主色。
+    private func logoCachedData(_ station: RadioStation) -> Data? {
+        let key = station.logo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, let url = URL(string: key) else { return nil }
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+        let name = digest.compactMap { String(format: "%02x", $0) }.joined()
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("电台/logos", isDirectory: true)
+        return try? Data(contentsOf: dir.appendingPathComponent(name))
     }
 
     func toggle() {
