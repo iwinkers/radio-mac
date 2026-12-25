@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.12.13"
+    private let appVersion = "1.12.14"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -39,8 +39,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let host = NSHostingController(rootView: root)
         let window = NSWindow(contentViewController: host)
         window.title = ""
-        window.titleVisibility = .hidden
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.titleVisibility = .visible
         window.titlebarAppearsTransparent = true
+        window.toolbarStyle = .unified
+        // 常驻系统原生工具栏骨架：标题栏高度恒定，红绿灯与品牌区不会随切页跳动；
+        // 标准侧边栏开关由 NavigationSplitView 自动联动，不再用纯 SwiftUI 透明占位冒空框。
+        let toolbar = NSToolbar(identifier: "MainToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.minSize = NSSize(width: 720, height: 520)
         window.setContentSize(NSSize(width: 860, height: 620))
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -104,5 +114,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let id = components.queryItems?.first(where: { $0.name == "id" })?.value,
               let station = RadioStore.shared.stations.first(where: { $0.id == id }) else { return }
         PlayerManager.shared.play(station)
+    }
+}
+
+// MARK: - 系统原生工具栏
+
+extension AppDelegate: NSToolbarDelegate {
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .flexibleSpace]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .flexibleSpace]
     }
 }
