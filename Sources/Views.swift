@@ -342,6 +342,7 @@ struct BrandHeader: View {
                     .disabled(cloudSync.state == .syncing)
                 }
             }
+            .frame(height: 40)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
