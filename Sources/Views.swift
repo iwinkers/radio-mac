@@ -1159,6 +1159,17 @@ struct SubscriptionSettingsSheet: View {
         store.stations.filter { $0.subId == sub.id }.count
     }
 
+    /// 本地导入还是远程订阅。
+    private var isLocalSource: Bool {
+        URL(string: sub.url)?.isFileURL ?? false
+    }
+
+    /// 来源展示：远程显示订阅地址，本地导入显示文件名。
+    private var sourceDisplay: String {
+        guard let u = URL(string: sub.url) else { return sub.url }
+        return u.isFileURL ? u.lastPathComponent : sub.url
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1169,6 +1180,14 @@ struct SubscriptionSettingsSheet: View {
                         Text("电台")
                         Spacer()
                         Text("\(stationCount) 个").foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text(isLocalSource ? "本地文件" : "订阅地址")
+                        Spacer()
+                        Text(sourceDisplay)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
                 Section {
@@ -1211,6 +1230,6 @@ struct SubscriptionSettingsSheet: View {
                 Text("移除订阅「\(sub.name)」及其电台？")
             }
         }
-        .frame(width: 460, height: 420)
+        .frame(width: 460, height: 460)
     }
 }
