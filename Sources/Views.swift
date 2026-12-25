@@ -140,6 +140,11 @@ struct SidebarView: View {
                     .padding(.bottom, 8)
             }
         }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                searchFocused = true
+            }
+        }
     }
 
     private func count(for tab: SidebarTab) -> Int {
@@ -167,6 +172,7 @@ struct SidebarView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
+                .focusable(false)
             }
         }
         .padding(.horizontal, 11)
@@ -548,6 +554,7 @@ struct StationCard: View {
             }
         }
         .buttonStyle(.plain)
+        .focusable(false)
     }
 }
 
@@ -751,6 +758,7 @@ struct PlayerBar: View {
                         .foregroundStyle(store.favs.contains(player.current?.id ?? "") ? .orange : .secondary)
                 }
                 .buttonStyle(.plain)
+                .focusable(false)
                 HStack(spacing: 6) {
                     Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
                     Slider(value: $player.volume, in: 0...1).frame(width: 90)
@@ -760,6 +768,7 @@ struct PlayerBar: View {
                         .font(.system(size: 30))
                 }
                 .buttonStyle(.plain)
+                .focusable(false)
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             .background(Color(.windowBackgroundColor))
@@ -787,11 +796,11 @@ struct SubscriptionRowView: View {
             Spacer()
             HStack(spacing: 4) {
                 Button { onRefresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.plain).help("刷新")
+                    .buttonStyle(.plain).help("刷新").focusable(false)
                 Button { onRename() } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.plain).help("编辑")
+                    .buttonStyle(.plain).help("编辑").focusable(false)
                 Button { onDelete() } label: { Image(systemName: "trash").foregroundStyle(.red) }
-                    .buttonStyle(.plain).help("删除")
+                    .buttonStyle(.plain).help("删除").focusable(false)
             }
         }
         .padding(.vertical, 4)
@@ -851,11 +860,13 @@ struct StationRow: View {
                         .foregroundStyle(fav ? .orange : .secondary)
                 }
                 .buttonStyle(.plain)
+                .focusable(false)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusable(false)
     }
 }
 
