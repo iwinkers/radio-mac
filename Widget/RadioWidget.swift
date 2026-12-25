@@ -21,7 +21,9 @@ struct RadioProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<RadioEntry>) -> Void) {
         let entry = RadioEntry(date: Date(), data: WidgetData.load())
-        completion(Timeline(entries: [entry], policy: .atEnd))
+        // 每小时刷新一次，让当前节目与播放状态随 EPG 更新。
+        let nextRefresh = Date().addingTimeInterval(3600)
+        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 }
 
@@ -78,6 +80,7 @@ struct RadioWidgetView: View {
         HStack(spacing: 14) {
             if let station = data.current {
                 LogoView(data: data.logoImage(for: station), name: station.name, size: 64)
+                let prog = data.currentNext(for: station)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(station.name)
                         .font(.headline)
@@ -86,6 +89,12 @@ struct RadioWidgetView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    if let cur = prog.cur {
+                        Text(cur.title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
                 playToggleButton(station: station)
