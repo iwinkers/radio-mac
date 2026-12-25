@@ -21,9 +21,8 @@ struct RadioProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<RadioEntry>) -> Void) {
         let entry = RadioEntry(date: Date(), data: WidgetData.load())
-        // 每小时刷新一次，让当前节目与播放状态随 EPG 更新。
-        let nextRefresh = Date().addingTimeInterval(3600)
-        completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+        // 当前时间线结束后再由系统重新拉取（节目结束后刷新）。
+        completion(Timeline(entries: [entry], policy: .atEnd))
     }
 }
 
