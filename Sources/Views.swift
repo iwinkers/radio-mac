@@ -318,12 +318,17 @@ struct BrandHeader: View {
                 Text("少年先生的电台")
                     .font(.system(size: 19.5, weight: .semibold))
                 HStack(spacing: 5) {
-                    Text(versionText)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .help("检查更新")
-                        .onTapGesture { Updater.shared.checkForUpdates(interactive: true) }
+                    Button {
+                        Updater.shared.checkForUpdates(interactive: true)
+                    } label: {
+                        Text(versionText)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .help("检查更新")
                     Button { Task { await store.refreshAll() } } label: {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.system(size: 12))
