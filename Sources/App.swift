@@ -6,7 +6,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindow: NSWindow?
     private let appVersion = "1.12.19"
 
-    private static let frameAutosaveName = "MainWindow"
+    private static let frameKey = "mainWindowFrame"
+
+    /// 读回上次保存的窗口 frame
+    static func savedFrameRect() -> NSRect? {
+        guard let s = UserDefaults.standard.string(forKey: frameKey) else { return nil }
+        let r = NSRectFromString(s)
+        return (r.width > 200 && r.height > 200) ? r : nil
+    }
 
     /// 记录下的 frame 是否仍落在某块屏幕上（外接屏拔掉后不把窗口丢到看不见的地方）
     static func frameIsOnScreen(_ frame: NSRect) -> Bool {
@@ -28,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
                                                object: nil, queue: .main) { [weak self] note in
             guard let w = note.object as? NSWindow, w === self?.mainWindow else { return }
-            w.saveFrame(usingName: Self.frameAutosaveName)
+            self?.saveMainWindowFrame()
         }
 
         if Updater.shared.autoUpdate {
@@ -45,7 +52,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 退出前主动落盘一次
     func applicationWillTerminate(_ notification: Notification) {
-        mainWindow?.saveFrame(usingName: Self.frameAutosaveName)
+        saveMainWindowFrame()
+    }
+
+    private func saveMainWindowFrame() {
+        guard let w = mainWindow else { return }
+        UserDefaults.standard.set(NSStringFromRect(w.frame), forKey: Self.frameKey)
+        UserDefaults.standard.synchronize()
     }
 
     // MARK: - 主窗口
@@ -73,10 +86,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.toolbar = toolbar
         window.minSize = NSSize(width: 720, height: 520)
         // 记住上次关闭时的窗口大小与位置；没有可用记录时才用默认尺寸并居中
-        let restored = window.setFrameUsingName(Self.frameAutosaveName)
-        window.setFrameAutosaveName(Self.frameAutosaveName)
-        if !restored || window.frame.width < window.minSize.width
-            || window.frame.height < window.minSize.height || !Self.frameIsOnScreen(window.frame) {
+        var restored = false
+        if let saved = Self.savedFrameRect(),
+           saved.width > 200, saved.height > 200,
+           saved.width >= window.minSize.width, saved.height >= window.minSize.height,
+           Self.frameIsOnScreen(saved) {
+            window.setFrame(saved, display: true)
+            restored = true
+        }
+        if !restored {
             window.setContentSize(NSSize(width: 860, height: 620))
             window.center()
         }
