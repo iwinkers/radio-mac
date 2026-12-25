@@ -67,6 +67,9 @@ struct RadioWidgetView: View {
         }
         .padding(16)
         .widgetURL(URL(string: "youngmisterradio://"))
+        .containerBackground(for: .widget) {
+            Color(.windowBackgroundColor)
+        }
     }
 
     private var nowPlayingSection: some View {

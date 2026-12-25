@@ -264,7 +264,7 @@ struct SidebarRow: View {
                 .foregroundStyle(iconColor)
                 .frame(width: 22)
             Text(title)
-                .font(.system(size: 15))
+                .font(.system(size: 15, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 6)
             if count > 0 {
