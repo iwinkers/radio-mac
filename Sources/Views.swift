@@ -450,7 +450,7 @@ struct DiscoverTabView: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 14)
+            .padding(.top, 0)
             .padding(.bottom, 28)
         }
         .navigationTitle("")
