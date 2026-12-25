@@ -39,6 +39,7 @@ final class PlayerManager: ObservableObject {
         }
         player.play()
         isPlaying = true
+        PlaybackStore.save(currentId: station.id, isPlaying: true)
     }
 
     func toggle() {
@@ -50,6 +51,7 @@ final class PlayerManager: ObservableObject {
             player.play()
             isPlaying = true
         }
+        PlaybackStore.save(currentId: current?.id, isPlaying: isPlaying)
     }
 
     func stop() {
@@ -59,5 +61,6 @@ final class PlayerManager: ObservableObject {
         player?.replaceCurrentItem(with: nil)
         player = nil
         isPlaying = false
+        PlaybackStore.save(currentId: nil, isPlaying: false)
     }
 }

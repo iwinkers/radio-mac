@@ -1,0 +1,131 @@
+import Foundation
+import CryptoKit
+
+// MARK: - 时间解析（与主 App 口径一致的精简副本）
+
+enum WidgetTimeParse {
+    static let xmltvRegex = try! NSRegularExpression(
+        pattern: #"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?"#)
+    static let hmRegex = try! NSRegularExpression(pattern: #"(\d{1,2}):(\d{2})"#)
+
+    static func xmltvDate(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        let range = NSRange(s.startIndex..., in: s)
+        guard let m = xmltvRegex.firstMatch(in: s, range: range) else {
+            return ISO8601DateFormatter().date(from: s)
+        }
+        func group(_ i: Int) -> Int { Int(s[Range(m.range(at: i), in: s)!]) ?? 0 }
+        var comps = DateComponents()
+        comps.year = group(1); comps.month = group(2); comps.day = group(3)
+        comps.hour = group(4); comps.minute = group(5); comps.second = group(6)
+        return Calendar.current.date(from: comps)
+    }
+
+    static func hmDate(_ raw: String?, base: Date) -> Date? {
+        guard let raw else { return nil }
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        let range = NSRange(s.startIndex..., in: s)
+        guard let m = hmRegex.firstMatch(in: s, range: range) else { return nil }
+        func group(_ i: Int) -> Int { Int(s[Range(m.range(at: i), in: s)!]) ?? 0 }
+        var d = Calendar.current.dateComponents([.year,.month,.day], from: base)
+        d.hour = group(1); d.minute = group(2); d.second = 0
+        return Calendar.current.date(from: d)
+    }
+
+    static func date(startRaw: String?, stopRaw: String?, base: Date) -> (Date?, Date?) {
+        func resolve(_ raw: String?) -> Date? {
+            guard let raw, !raw.isEmpty else { return nil }
+            if raw.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(raw) }
+            if raw.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(raw, base: base) }
+            return ISO8601DateFormatter().date(from: raw)
+        }
+        return (resolve(startRaw), resolve(stopRaw))
+    }
+
+    static func normalizeName(_ s: String) -> String {
+        s.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+}
+
+// MARK: - Widget 数据装载
+
+struct WidgetData {
+    let snapshot: RadioSnapshot?
+    let playback: PlaybackState?
+
+    static func load() -> WidgetData {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let base = support.appendingPathComponent("电台", isDirectory: true)
+
+        var snapshot: RadioSnapshot?
+        if let data = try? Data(contentsOf: base.appendingPathComponent("radio.json")),
+           let snap = try? JSONDecoder().decode(RadioSnapshot.self, from: data) {
+            snapshot = snap
+        }
+
+        var playback: PlaybackState?
+        if let data = try? Data(contentsOf: base.appendingPathComponent("playback.json")),
+           let pb = try? JSONDecoder().decode(PlaybackState.self, from: data) {
+            playback = pb
+        }
+
+        return WidgetData(snapshot: snapshot, playback: playback)
+    }
+
+    var current: RadioStation? {
+        guard let id = playback?.currentId else { return nil }
+        return snapshot?.stations.first { $0.id == id }
+    }
+
+    var isPlaying: Bool { playback?.isPlaying ?? false }
+
+    var favStations: [RadioStation] {
+        guard let snap = snapshot else { return [] }
+        return snap.stations.filter { snap.favs.contains($0.id) }
+    }
+
+    func programs(for station: RadioStation) -> [ProgramItem] {
+        guard let snap = snapshot else { return [] }
+        let base = Date()
+        func resolve(_ programs: [ProgramItem]) -> [ProgramItem] {
+            programs.map { p in
+                let (sd, ed) = WidgetTimeParse.date(startRaw: p.startRaw, stopRaw: p.stopRaw, base: base)
+                return ProgramItem(start: sd ?? p.start, stop: ed ?? p.stop, title: p.title,
+                                   startRaw: p.startRaw, stopRaw: p.stopRaw)
+            }
+        }
+        var list = resolve(station.programs)
+        if let ext = snap.epg.byId[station.tvgId] { list.append(contentsOf: resolve(ext)) }
+        else if let ext = snap.epg.byName[WidgetTimeParse.normalizeName(station.name)] { list.append(contentsOf: resolve(ext)) }
+        list.sort { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
+        return list
+    }
+
+    func currentNext(for station: RadioStation) -> (cur: ProgramItem?, next: ProgramItem?) {
+        let list = programs(for: station)
+        let now = Date()
+        var cur: ProgramItem?
+        var next: ProgramItem?
+        for p in list {
+            if let start = p.start, start <= now {
+                if let stop = p.stop, stop > now { cur = p }
+            } else if next == nil, let start = p.start, start > now {
+                next = p
+            }
+        }
+        return (cur, next)
+    }
+
+    /// 本地台标缓存（与主 App LogoCache 同一哈希规则）。
+    func logoImage(for station: RadioStation) -> Data? {
+        guard let key = station.logo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : station.logo,
+              let url = URL(string: key) else { return nil }
+        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+        let name = digest.compactMap { String(format: "%02x", $0) }.joined()
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("电台/logos", isDirectory: true)
+        let file = dir.appendingPathComponent(name)
+        return try? Data(contentsOf: file)
+    }
+}

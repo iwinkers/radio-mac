@@ -3,6 +3,7 @@ build/
 *.app/
 *.dmg
 releases/
+Radio.xcodeproj/
 
 # 编译生成的图标资源
 AppIcon.icon/Assets.car

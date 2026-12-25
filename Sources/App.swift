@@ -3,11 +3,18 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
+    private var mainWindow: NSWindow?
+    private let appVersion = "1.12.0"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+
+        buildMainMenu()
+        buildMainWindow()
+
         status = StatusBarController()
+
         if Updater.shared.autoUpdate {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -19,45 +26,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
-}
 
-@main
-struct RadioApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var store = RadioStore.shared
-    @StateObject private var player = PlayerManager.shared
+    // MARK: - 主窗口
 
-    private let appVersion = "1.11.5"
+    private func buildMainWindow() {
+        let store = RadioStore.shared
+        let player = PlayerManager.shared
+        let root = RootView()
+            .environmentObject(store)
+            .environmentObject(player)
+            .frame(minWidth: 720, minHeight: 520)
+        let host = NSHostingController(rootView: root)
+        let window = NSWindow(contentViewController: host)
+        window.title = "少年先生的电台"
+        window.setContentSize(NSSize(width: 860, height: 620))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        mainWindow = window
+    }
 
-    var body: some Scene {
-        WindowGroup("少年先生的电台") {
-            RootView()
-                .environmentObject(store)
-                .environmentObject(player)
-                .frame(minWidth: 720, minHeight: 520)
-        }
-        .defaultSize(width: 860, height: 620)
-        .defaultPosition(.center)
-        .commands {
-            CommandGroup(replacing: .newItem) { }
-            CommandGroup(after: .toolbar) {
-                Button("刷新订阅") {
-                    Task { await store.refreshAll() }
-                }
-                .keyboardShortcut("r", modifiers: .command)
-            }
-            CommandGroup(replacing: .appInfo) {
-                Button("关于 少年先生的电台") {
-                    let options: [NSApplication.AboutPanelOptionKey: Any] = [
-                        .applicationName: "少年先生的电台",
-                        .applicationVersion: appVersion,
-                        .credits: NSAttributedString(
-                            string: "少年先生的电台 · 订阅式网络收音机 · M3U / PLS / XSPF / ASX / JSON",
-                            attributes: [.font: NSFont.systemFont(ofSize: 11)])
-                    ]
-                    NSApp.orderFrontStandardAboutPanel(options: options)
-                }
-            }
-        }
+    // MARK: - 主菜单
+
+    private func buildMainMenu() {
+        let mainMenu = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+
+        appMenu.addItem(NSMenuItem(title: "关于 少年先生的电台", action: #selector(showAbout), keyEquivalent: ""))
+        appMenu.addItem(.separator())
+        let refresh = NSMenuItem(title: "刷新订阅", action: #selector(refreshSubs), keyEquivalent: "r")
+        refresh.target = self
+        appMenu.addItem(refresh)
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "退出少年先生的电台", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func showAbout() {
+        let options: [NSApplication.AboutPanelOptionKey: Any] = [
+            .applicationName: "少年先生的电台",
+            .applicationVersion: appVersion,
+            .credits: NSAttributedString(
+                string: "少年先生的电台 · 订阅式网络收音机 · M3U / PLS / XSPF / ASX / JSON",
+                attributes: [.font: NSFont.systemFont(ofSize: 11)])
+        ]
+        NSApp.orderFrontStandardAboutPanel(options: options)
+    }
+
+    @objc private func refreshSubs() {
+        Task { await RadioStore.shared.refreshAll() }
+    }
+
+    // MARK: - 深链（自定义 scheme）
+
+    @objc func handleGetURL(_ event: NSAppleEventDescriptor, _ reply: NSAppleEventDescriptor) {
+        guard let urlDesc = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)),
+              let urlString = urlDesc.stringValue,
+              let url = URL(string: urlString) else { return }
+        DispatchQueue.main.async { self.open(url) }
+    }
+
+    @MainActor
+    func application(_ application: NSApplication, open urls: [URL]) {
+        urls.forEach { open($0) }
+    }
+
+    @MainActor
+    private func open(_ url: URL) {
+        guard url.scheme == "youngmisterradio" else { return }
+        guard url.host == "play",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let id = components.queryItems?.first(where: { $0.name == "id" })?.value,
+              let station = RadioStore.shared.stations.first(where: { $0.id == id }) else { return }
+        PlayerManager.shared.play(station)
     }
 }

@@ -1,0 +1,73 @@
+name: Radio
+options:
+  bundleIdPrefix: com.youngmister
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+targets:
+  Radio:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+      - path: AppIcon.icon
+    info:
+      path: Support/App-Info.plist
+      properties:
+        CFBundleDisplayName: 少年先生的电台
+        CFBundleName: Radio
+        CFBundleIconName: AppIcon
+        CFBundleShortVersionString: "1.12.0"
+        CFBundleVersion: "24"
+        LSApplicationCategoryType: public.app-category.music
+        LSMinimumSystemVersion: "15.0"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSHighResolutionCapable: true
+        NSHumanReadableCopyright: 少年先生的电台 · 订阅式网络收音机
+        NSPrincipalClass: NSApplication
+        NSSupportsAutomaticTermination: false
+        NSSupportsSuddenTermination: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.youngmister.radio
+            CFBundleURLSchemes:
+              - youngmisterradio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.youngmister.radio
+        PRODUCT_NAME: Radio
+        DEVELOPMENT_TEAM: QPYM3F5A3Y
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Entitlements/App.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - target: RadioWidget
+        embed: true
+
+  RadioWidget:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Widget
+      - path: Sources/Models.swift
+      - path: Sources/PlaybackStore.swift
+    info:
+      path: Support/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: 少年先生的电台
+        CFBundleName: RadioWidget
+        CFBundleShortVersionString: "1.12.0"
+        CFBundleVersion: "24"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.youngmister.radio.widget
+        PRODUCT_NAME: RadioWidget
+        DEVELOPMENT_TEAM: QPYM3F5A3Y
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Entitlements/Widget.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        SWIFT_VERSION: "5.0"

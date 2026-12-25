@@ -5,13 +5,14 @@ import UniformTypeIdentifiers
 // MARK: - 侧边栏导航
 
 enum SidebarTab: String, CaseIterable, Identifiable {
-    case discover, radio, library
+    case discover, radio, fav, library
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .discover: "发现"
         case .radio: "广播"
+        case .fav: "收藏"
         case .library: "资料库"
         }
     }
@@ -20,6 +21,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         switch self {
         case .discover: "globe"
         case .radio: "dot.radiowaves.left.and.right"
+        case .fav: "star.fill"
         case .library: "list.star"
         }
     }
@@ -47,7 +49,8 @@ struct RootView: View {
         switch currentTab {
         case .discover: return store.stations
         case .radio: return store.filteredStations()
-        case .library: return store.favStations
+        case .fav: return store.favStations
+        case .library: return []
         }
     }
 
@@ -70,6 +73,13 @@ struct RootView: View {
         }
         .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
         .sheet(isPresented: $showImport) { ImportLocalSheet() }
+        .onOpenURL { url in
+            guard url.scheme == "youngmisterradio", url.host == "play" else { return }
+            let comp = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            guard let id = comp?.queryItems?.first(where: { $0.name == "id" })?.value,
+                  let station = store.stations.first(where: { $0.id == id }) else { return }
+            player.play(station)
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { showImport = true } label: {
@@ -100,6 +110,7 @@ struct RootView: View {
             switch currentTab {
             case .discover: DiscoverTabView(selection: $selected)
             case .radio: RadioTabView()
+            case .fav: FavTabView()
             case .library: LibraryTabView()
             }
         }
@@ -144,7 +155,8 @@ struct SidebarView: View {
         switch tab {
         case .discover: return store.stations.count
         case .radio: return store.stations.count
-        case .library: return store.favs.count
+        case .fav: return store.favs.count
+        case .library: return store.subs.count
         }
     }
 
@@ -586,18 +598,38 @@ struct RadioTabView: View {
     }
 }
 
-// MARK: - 资料库页（收藏 + 订阅源）
+// MARK: - 收藏页
+
+struct FavTabView: View {
+    @EnvironmentObject private var store: RadioStore
+
+    var body: some View {
+        if store.favStations.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 44)).foregroundStyle(.secondary)
+                Text("还没有收藏电台").font(.title3).fontWeight(.semibold)
+                Text("在广播列表里把喜欢的电台收藏到这里。")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(60)
+        } else {
+            StationListView(stations: store.favStations)
+        }
+    }
+}
+
+// MARK: - 资料库页（订阅源）
 
 struct LibraryTabView: View {
     @EnvironmentObject private var store: RadioStore
-    @EnvironmentObject private var player: PlayerManager
     @State private var editTarget: Subscription?
     @State private var deleteTarget: Subscription?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                favoriteSection
                 subscriptionSection
             }
             .padding(16)
@@ -614,25 +646,6 @@ struct LibraryTabView: View {
             Button("取消", role: .cancel) { deleteTarget = nil }
         } message: { target in
             Text("删除订阅「\(target.name)」及其电台？")
-        }
-    }
-
-    private var favoriteSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("收藏 · \(store.favStations.count)")
-                .font(.subheadline).fontWeight(.semibold)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
-            if store.favStations.isEmpty {
-                Text("还没有收藏电台").foregroundStyle(.secondary)
-                    .padding(16)
-            } else {
-                LazyVStack(spacing: 0) {
-                    StationRows(items: store.favStations)
-                }
-                .background(Color(.controlBackgroundColor))
-                .cornerRadius(14)
-            }
         }
     }
 
