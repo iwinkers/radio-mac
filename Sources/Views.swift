@@ -218,6 +218,31 @@ struct GlassCapsule: ViewModifier {
     }
 }
 
+// 筛选胶囊：未选中为液态玻璃，选中为强调色实心
+struct ChipGlass: ViewModifier {
+    let on: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if on {
+            content
+        } else if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .overlay(
+                    Capsule().strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.07),
+                        lineWidth: 0.8
+                    )
+                )
+        } else {
+            content
+                .overlay(Capsule().strokeBorder(.quaternary, lineWidth: 0.8))
+        }
+    }
+}
+
 struct SidebarRow: View {
     let symbol: String
     let title: String
@@ -561,13 +586,11 @@ struct RadioTabView: View {
 
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                chip(id: "all", label: "全部", count: store.stations.count)
+            HStack(spacing: 10) {
                 ForEach(store.subs) { sub in
                     chip(id: sub.id, label: sub.name,
                          count: store.stations.filter { $0.subId == sub.id }.count)
                 }
-                chip(id: "fav", label: "收藏", count: store.favs.count)
             }
             .padding(.horizontal, 16)
         }
@@ -579,14 +602,20 @@ struct RadioTabView: View {
         return Button {
             store.activeFilter = id
         } label: {
-            HStack(spacing: 5) {
-                Text(label)
-                Text("\(count)").font(.caption).opacity(0.75)
+            HStack(spacing: 6) {
+                Text(label).font(.system(size: 15, weight: on ? .semibold : .regular))
+                Text("\(count)").font(.system(size: 13, weight: .medium)).opacity(0.75)
             }
-            .padding(.horizontal, 13).padding(.vertical, 7)
-            .background(on ? Color.accentColor : Color.secondary.opacity(0.12))
-            .foregroundStyle(on ? .white : .secondary)
-            .cornerRadius(16)
+            .padding(.horizontal, 16).padding(.vertical, 9)
+            .foregroundStyle(on ? .white : .primary)
+            .background {
+                if on {
+                    Capsule().fill(Color.accentColor)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                }
+            }
+            .modifier(ChipGlass(on: on))
         }
         .buttonStyle(.plain)
     }
