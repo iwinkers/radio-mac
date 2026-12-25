@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.12.26"
+    private let appVersion = "1.12.27"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -23,7 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
+        // 按偏好决定是否隐藏程序坞图标（菜单栏常驻模式）
+        let hideDock = UserDefaults.standard.bool(forKey: StatusBarController.hideDockKey)
+        NSApp.setActivationPolicy(hideDock ? .accessory : .regular)
         NSApp.activate(ignoringOtherApps: true)
 
         buildMainMenu()

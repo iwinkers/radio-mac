@@ -10,6 +10,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private unowned let player: PlayerManager
     private unowned let store: RadioStore
 
+    static let hideDockKey = "hideDockIcon"
+
+    /// 是否隐藏程序坞图标（菜单栏常驻模式）。
+    private var hideDockIcon: Bool {
+        UserDefaults.standard.bool(forKey: Self.hideDockKey)
+    }
+
     override init() {
         player = PlayerManager.shared
         store = RadioStore.shared
@@ -77,6 +84,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         auto.state = Updater.shared.autoUpdate ? .on : .off
         menu.addItem(auto)
 
+        let dock = NSMenuItem(title: "隐藏程序坞图标",
+                              action: #selector(toggleHideDockIcon), keyEquivalent: "")
+        dock.target = self
+        dock.state = hideDockIcon ? .on : .off
+        menu.addItem(dock)
+
         menu.addItem(.separator())
 
         let quit = NSMenuItem(title: "退出少年先生的电台",
@@ -102,6 +115,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         if Updater.shared.autoUpdate {
             Updater.shared.checkForUpdates(interactive: false)
         }
+    }
+
+    @objc private func toggleHideDockIcon() {
+        let next = !hideDockIcon
+        UserDefaults.standard.set(next, forKey: Self.hideDockKey)
+        UserDefaults.standard.synchronize()
+        NSApp.setActivationPolicy(next ? .accessory : .regular)
     }
 
     @objc private func showMainWindow() {
