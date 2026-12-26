@@ -557,17 +557,11 @@ struct SearchCategory: Identifiable {
 
 struct SearchTabView: View {
     @EnvironmentObject private var store: RadioStore
-    @State private var query = ""
     @State private var segment: SearchSegment = .type
     @State private var selected: SearchCategory?
 
-    private var trimmed: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private var baseStations: [RadioStation] {
-        guard !trimmed.isEmpty else { return store.stations }
-        return store.stations(matching: trimmed)
+        store.stations
     }
 
     private var categories: [SearchCategory] {
@@ -593,7 +587,6 @@ struct SearchTabView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header
-                searchField
                 segmentedBar
                 grid
             }
@@ -610,29 +603,6 @@ struct SearchTabView: View {
     private var header: some View {
         Text("资料库")
             .font(.system(size: 26, weight: .bold))
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.secondary)
-            TextField("电台、分类或标签", text: $query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 15))
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .modifier(GlassCapsule())
     }
 
     private var segmentedBar: some View {
