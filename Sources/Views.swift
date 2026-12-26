@@ -550,7 +550,8 @@ struct StationCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(station.name)
                         .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .lineSpacing(2)
                         .foregroundStyle(playing ? Color.accentColor : .primary)
                     if let shownSubtitle {
                         Text(shownSubtitle)
