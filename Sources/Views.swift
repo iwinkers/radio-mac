@@ -599,7 +599,7 @@ struct SearchTabView: View {
                 .font(.system(size: 26, weight: .bold))
             Spacer()
             Button {
-                // 预留：设置入口
+                SettingsWindowController.shared.show()
             } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: 17))
