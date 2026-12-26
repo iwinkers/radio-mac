@@ -407,6 +407,8 @@ struct StationListView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 14, for: .scrollContent)
     }
 }
 
@@ -744,6 +746,8 @@ struct FavList: View {
             rows
         }
         .listStyle(.plain)
+        .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 14, for: .scrollContent)
     }
 
     @ViewBuilder
@@ -788,6 +792,8 @@ struct LibraryTabView: View {
             }
             .padding(16)
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 14, for: .scrollContent)
         .navigationTitle("")
         .sheet(item: $editTarget) { sub in
             SubscriptionSettingsSheet(sub: sub)
