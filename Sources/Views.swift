@@ -426,7 +426,7 @@ struct StationListView: View {
             .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 14, for: .scrollContent)
+        .contentMargins(.top, 20, for: .scrollContent)
         .scrollContentBackground(.hidden)
     }
 }
@@ -598,10 +598,11 @@ struct SearchTabView: View {
                 grid
             }
             .padding(.horizontal, 24)
-            .padding(.top, 6)
+            .padding(.top, 0)
             .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 20, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .navigationTitle("")
     }
@@ -883,6 +884,7 @@ struct RadioTabView: View {
                 StationListView(stations: store.filteredStations())
             }
         }
+        .ignoresSafeArea(.container, edges: .top)
         .navigationTitle("")
         .onAppear { selectFirstSubscription() }
     }
@@ -902,7 +904,7 @@ struct RadioTabView: View {
             }
             .padding(.horizontal, 16)
         }
-        .padding(.top, 8)
+        .padding(.top, 20)
         .padding(.bottom, 12)
     }
 
@@ -959,6 +961,7 @@ struct FavTabView: View {
                 content
             }
         }
+        .ignoresSafeArea(.container, edges: .top)
         .navigationTitle("")
     }
 
@@ -983,7 +986,7 @@ struct FavTabView: View {
             }
             .padding(.horizontal, 16)
         }
-        .padding(.top, 8)
+        .padding(.top, 20)
         .padding(.bottom, 12)
     }
 
@@ -1040,7 +1043,7 @@ struct FavList: View {
         }
         .listStyle(.plain)
         .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 14, for: .scrollContent)
+        .contentMargins(.top, 20, for: .scrollContent)
         .contentMargins(.bottom, 108, for: .scrollContent)
         .scrollContentBackground(.hidden)
     }
@@ -1085,12 +1088,12 @@ struct LibraryTabView: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 subscriptionSection
             }
-            .padding(.top, 16)
+            .padding(.top, 0)
             .padding(.horizontal, 16)
             .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 14, for: .scrollContent)
+        .contentMargins(.top, 20, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .navigationTitle("")
         .sheet(item: $editTarget) { sub in
