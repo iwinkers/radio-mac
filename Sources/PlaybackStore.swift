@@ -37,6 +37,21 @@ enum PlaybackStore {
         return state
     }
 
+    /// 启动兜底：旧快照可能丢失 currentId（停止/重启后），若有最近收听记录则补回第一条，
+    /// 让主 App 与 Widget 都能定位到最近电台。
+    static func reconcile() {
+        let existing = load()
+        guard existing.currentId == nil, let recent = existing.recentIds?.first else { return }
+        let state = PlaybackState(currentId: recent, isPlaying: false,
+                                  recentIds: existing.recentIds, accentHex: existing.accentHex)
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+        if Bundle.main.bundleIdentifier != widgetBundleID {
+            try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
+            try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
+        }
+    }
+
     static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil,
                      accentHex: String? = nil) {
         // 未显式传 recentIds 时保留已有历史，避免暂停/停止时清空收听记录。

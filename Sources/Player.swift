@@ -79,6 +79,8 @@ final class PlayerManager: ObservableObject {
         player?.replaceCurrentItem(with: nil)
         player = nil
         isPlaying = false
-        PlaybackStore.save(currentId: nil, isPlaying: false)
+        // 停止时保留最近收听的电台 id（仅置为未播放），避免 Widget 丢失当前台展示。
+        let prevId = PlaybackStore.load().currentId
+        PlaybackStore.save(currentId: prevId, isPlaying: false)
     }
 }
