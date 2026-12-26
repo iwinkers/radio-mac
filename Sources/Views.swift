@@ -843,6 +843,118 @@ struct StationCard: View {
 
 // MARK: - 广播页（订阅电台）
 
+/// 广播页宫格画廊卡片：台标在上，名称/节目副标题在下，右上角收藏星。
+struct StationGridCard: View {
+    let station: RadioStation
+    let playing: Bool
+    let fav: Bool
+    let onTap: () -> Void
+    let onFav: () -> Void
+
+    @EnvironmentObject private var store: RadioStore
+
+    private var subtitle: String {
+        let br = station.bitrate.trimmingCharacters(in: .whitespaces)
+        let bitratePart = (br.isEmpty || br == "0") ? "" : br + " kbps"
+        return [station.codec, bitratePart, station.tags]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var epgLine: String {
+        let (cur, next) = store.currentNext(for: station)
+        if let cur {
+            var t = "正在播放：\(cur.title)"
+            if let next { t += "　接着：\(next.title)" }
+            return t
+        }
+        return ""
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 8) {
+                LogoView(url: station.logo, size: 100, showsBackground: false)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .top, spacing: 4) {
+                        Text(station.name)
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(2)
+                            .lineSpacing(2)
+                            .foregroundStyle(playing ? Color.accentColor : .primary)
+                        Spacer(minLength: 4)
+                        Button(action: onFav) {
+                            Image(systemName: fav ? "star.fill" : "star")
+                                .font(.system(size: 14))
+                                .foregroundStyle(fav ? .orange : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                    }
+                    if !subtitle.isEmpty {
+                        Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if !epgLine.isEmpty {
+                        Text(epgLine).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(11)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(.quaternary, lineWidth: 0.8)
+            }
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+    }
+}
+
+/// 广播页分组宫格画廊：按分类分组，每组标题 + 自适应网格卡片。
+struct StationGridView: View {
+    let stations: [RadioStation]
+
+    @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: 150, maximum: .infinity), spacing: 16)]
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                ForEach(store.grouped(stations), id: \.name) { group in
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("\(group.name) · \(group.items.count)")
+                            .font(.subheadline).fontWeight(.semibold)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 14)
+                        LazyVGrid(columns: columns, spacing: 16) {
+                            ForEach(group.items) { s in
+                                StationGridCard(
+                                    station: s,
+                                    playing: player.current?.id == s.id,
+                                    fav: store.favs.contains(s.id),
+                                    onTap: { player.play(s) },
+                                    onFav: { store.toggleFav(s) })
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+            }
+            .padding(.bottom, 108)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 20, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+    }
+}
+
 struct RadioTabView: View {
     @EnvironmentObject private var store: RadioStore
     @State private var showEmpty = false
@@ -858,7 +970,7 @@ struct RadioTabView: View {
                 Text("没有匹配的电台").foregroundStyle(.secondary)
                 Spacer()
             } else {
-                StationListView(stations: list)
+                StationGridView(stations: list)
             }
         }
         .ignoresSafeArea(.container, edges: .top)
