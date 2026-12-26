@@ -906,10 +906,10 @@ struct RadioTabView: View {
                 }
             }
             .modifier(ChipGlass(on: on))
-            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .focusable(false)
+        .contentShape(Capsule())
     }
 
     private var emptyState: some View {
@@ -991,10 +991,10 @@ struct FavTabView: View {
                 }
             }
             .modifier(ChipGlass(on: on))
-            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .focusable(false)
+        .contentShape(Capsule())
     }
 
     @ViewBuilder
