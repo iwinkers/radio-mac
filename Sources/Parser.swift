@@ -236,6 +236,9 @@ enum ListParser {
             ? extRaw.components(separatedBy: ";").first?.trimmingCharacters(in: .whitespaces) ?? ""
             : pick(["kind","codec","format"])
         let tags = country.isEmpty ? pick(["source","tags","genre","type"]) : country
+        let rawBitrate = pick(["bitrate","bitrate_kbps","kbps","rate"])
+        // 源列表测不到有效码率时常填 0 占位，0 视同缺失，不展示为「0 kbps」
+        let bitrate = rawBitrate.trimmingCharacters(in: .whitespaces) == "0" ? "" : rawBitrate
         return RadioStation(
             id: tvgId.isEmpty ? "\(subId)#\(index)#\(url)" : tvgId,
             subId: subId, tvgId: tvgId,
@@ -246,7 +249,7 @@ enum ListParser {
             group: group,
             tags: tags,
             codec: codec,
-            bitrate: pick(["bitrate","bitrate_kbps","kbps","rate"]),
+            bitrate: bitrate,
             homepage: pick(["homepage","homepage_url","website"]),
             programs: programs)
     }

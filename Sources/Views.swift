@@ -967,7 +967,9 @@ struct StationRow: View {
     @EnvironmentObject private var store: RadioStore
 
     private var subtitle: String {
-        [station.codec, station.bitrate.isEmpty ? "" : station.bitrate + " kbps", station.tags]
+        let br = station.bitrate.trimmingCharacters(in: .whitespaces)
+        let bitratePart = (br.isEmpty || br == "0") ? "" : br + " kbps"
+        return [station.codec, bitratePart, station.tags]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
