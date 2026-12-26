@@ -5,9 +5,11 @@ import AppKit
 /// 同时保留触控板双指 / 滚轮的原生横向滚动。
 ///
 /// 底层是 AppKit NSScrollView：原生负责触控板、滚轮、弹性回弹；
-/// 鼠标左键按住拖动由 ``DraggableScrollView`` 上的 Pan 手势识别器平移
-/// documentView。用手势识别器而非覆写 mouseDown，是因为卡片 Button 会
-/// 截获 responder chain 上的 mouseDown，父级覆写收不到事件。
+/// 鼠标左键按住拖动由本地事件监视器跟踪。之所以不用 NSGestureRecognizer，
+/// 是因为 NSHostingView 内 SwiftUI Button 会把鼠标事件交给 SwiftUI 手势系统，
+/// 祖先链上的 AppKit 识别器收不到位移；本地监视器直接观察事件流，绕过
+/// responder chain 与手势隔离。监视器只观察、不吞事件，未产生位移时点击仍
+/// 正常交给卡片 Button。
 struct HorizontalCarousel<Content: View>: NSViewRepresentable {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
@@ -49,53 +51,58 @@ struct HorizontalCarousel<Content: View>: NSViewRepresentable {
     }
 }
 
-/// 支持鼠标按住拖拽平移的 NSScrollView。Pan 手势位移超过阈值后才进入拖拽，
-/// 未产生位移时把点击放行给卡片 Button。
+/// 支持鼠标按住拖拽平移的 NSScrollView。通过本地监视器跟踪左键按下/拖动/抬起，
+/// 平移 clipView 的 bounds 原点（而非 documentView 原点）。
 final class DraggableScrollView: NSScrollView {
+    private var monitor: Any?
+    private var dragging = false
     private var panStartX: CGFloat = 0
     private var originStartX: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let pan = NSPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        pan.delegate = self
-        addGestureRecognizer(pan)
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
+        { [weak self] event in
+            self?.handle(event)
+            return event
+        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    @objc private func handlePan(_ gesture: NSPanGestureRecognizer) {
-        guard let doc = documentView else { return }
-        let p = gesture.location(in: self)
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
 
-        switch gesture.state {
-        case .began:
-            panStartX = p.x
-            originStartX = doc.frame.origin.x
-        case .changed:
-            var x = originStartX - (p.x - panStartX)
+    private func handle(_ event: NSEvent) {
+        guard window != nil else { return }
+        let loc = convert(event.locationInWindow, from: nil)
+
+        switch event.type {
+        case .leftMouseDown:
+            if bounds.contains(loc) {
+                dragging = true
+                panStartX = loc.x
+                originStartX = contentView.bounds.origin.x
+            }
+        case .leftMouseDragged:
+            guard dragging, let doc = documentView else { return }
+            // 内容跟手：鼠标左拖（loc.x 减小）→ 视口右移、露出右侧更多卡片。
+            var x = originStartX - (loc.x - panStartX)
             let maxX = max(0, doc.frame.width - bounds.width)
             x = min(max(x, 0), maxX)
-            doc.setFrameOrigin(NSPoint(x: x, y: doc.frame.origin.y))
-        case .ended, .cancelled, .failed:
-            break
+            contentView.scroll(to: NSPoint(x: x, y: 0))
+        case .leftMouseUp:
+            dragging = false
         default:
             break
         }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        true
-    }
-}
-
-extension DraggableScrollView: NSGestureRecognizerDelegate {
-    /// 允许与卡片上的点击/悬停手势同时识别：拖拽进入平移后才竞争，
-    /// 未产生位移时不拦截卡片点击。
-    func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: NSGestureRecognizer) -> Bool {
         true
     }
 }
