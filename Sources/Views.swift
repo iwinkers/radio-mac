@@ -958,40 +958,20 @@ struct RadioTabView: View {
     }
 
     private var chips: some View {
-        HStack(spacing: 14) {
+        Picker("订阅源", selection: $store.activeFilter) {
             ForEach(store.subs) { sub in
-                chip(id: sub.id, label: sub.name,
-                     count: store.stations.filter { $0.subId == sub.id }.count)
+                Text("\(sub.name)  \(store.stations.filter { $0.subId == sub.id }.count)")
+                    .tag(sub.id)
             }
         }
-        .padding(.horizontal, 16)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .font(.system(size: 15, weight: .medium))
+        .frame(height: 38)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
         .padding(.top, 20)
         .padding(.bottom, 12)
-    }
-
-    private func chip(id: String, label: String, count: Int) -> some View {
-        let on = store.activeFilter == id
-        return Button {
-            store.activeFilter = id
-        } label: {
-            HStack(spacing: 6) {
-                Text(label).font(.system(size: 15, weight: on ? .semibold : .regular))
-                Text("\(count)").font(.system(size: 13, weight: .medium)).opacity(0.75)
-            }
-            .padding(.horizontal, 18).padding(.vertical, 11)
-            .foregroundStyle(on ? .white : .primary)
-            .background {
-                if on {
-                    Capsule().fill(Color.accentColor)
-                } else {
-                    Capsule().fill(.ultraThinMaterial)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
     }
 
     private var emptyState: some View {
