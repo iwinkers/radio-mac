@@ -36,69 +36,40 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("外观")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 2)
-
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("窗口背景")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("默认让侧栏透出桌面的毛玻璃。开启后整个窗口不透明，背景里动的东西不会透进来。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        Form {
+            Section {
+                Toggle(isOn: $opaqueBackground) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("窗口背景")
+                        Text("默认让侧栏透出桌面的毛玻璃。开启后整个窗口不透明，背景里动的东西不会透进来。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                Spacer(minLength: 12)
-                Toggle("", isOn: $opaqueBackground)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
+                .toggleStyle(.switch)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
-            )
-
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("侧边栏透明度")
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text("调整侧栏背景的实底程度，越靠右越不透出桌面。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 12)
-                HStack(spacing: 10) {
+            Section {
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("侧边栏透明度")
+                        Text("调整侧栏背景的实底程度，越靠右越不透出桌面。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
                     Slider(value: $sidebarOpacity, in: 0...1)
                         .frame(width: 160)
                         .tint(.accentColor)
                     Text(opacityPercent)
-                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .frame(width: 40, alignment: .trailing)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
-            )
         }
-        .padding(20)
+        .formStyle(.grouped)
         .frame(width: 560)
         .onChange(of: opaqueBackground) { _, _ in
             WindowAppearance.applyToOpenWindows()

@@ -632,30 +632,17 @@ struct SearchTabView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.8))
+        .modifier(GlassCapsule())
     }
 
     private var segmentedBar: some View {
-        HStack(spacing: 4) {
+        Picker("分类", selection: $segment) {
             ForEach(SearchSegment.allCases) { seg in
-                let on = segment == seg
-                Button { segment = seg } label: {
-                    Text(seg.title)
-                        .font(.system(size: 14.5, weight: on ? .semibold : .regular))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .foregroundStyle(on ? .white : .primary)
-                        .background {
-                            if on { Capsule().fill(Color.accentColor) }
-                        }
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
+                Text(seg.title).tag(seg)
             }
         }
-        .padding(4)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 
     private var grid: some View {
