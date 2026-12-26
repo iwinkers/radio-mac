@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.12.50"
+    private let appVersion = "1.12.51"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -79,9 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.titleVisibility = .visible
         window.titlebarAppearsTransparent = true
         window.toolbarStyle = .unified
-        // 与应用搭一致：窗口本身透明，由内容层的玻璃材质提供底色
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        // 与应用搭一致：窗口不透明、底色为系统窗口背景，侧边栏材料只叠在中性底色上，
+        // 不再把桌面壁纸采进侧边栏导致偏暗偏绿。
+        window.isOpaque = true
+        window.backgroundColor = .windowBackgroundColor
         // 常驻系统原生工具栏骨架：标题栏高度恒定，红绿灯与品牌区不会随切页跳动；
         // 标准侧边栏开关由 NavigationSplitView 自动联动，不再用纯 SwiftUI 透明占位冒空框。
         let toolbar = NSToolbar(identifier: "MainToolbar")
