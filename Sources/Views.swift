@@ -483,7 +483,7 @@ struct DiscoverTabView: View {
 
     private var liveSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "正在直播")
+            SectionHeader(title: "正在直播", showsChevron: true)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 16) {
                     ForEach(store.liveNowStations()) { station in
@@ -500,7 +500,7 @@ struct DiscoverTabView: View {
 
     private var upcomingSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SectionHeader(title: "即将播出")
+            SectionHeader(title: "即将播出", showsChevron: true)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 16) {
                     ForEach(store.upcomingStations()) { station in
@@ -552,35 +552,32 @@ struct StationCard: View {
     }
 
     var body: some View {
-        Button(action: { player.play(station) }) {
-            VStack(spacing: 8) {
-                LogoView(url: station.logo, size: 100, showsBackground: false)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(station.name)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(2)
-                        .lineSpacing(2)
-                        .foregroundStyle(playing ? Color.accentColor : .primary)
-                    if let shownSubtitle {
-                        Text(shownSubtitle)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+        VStack(spacing: 8) {
+            LogoView(url: station.logo, size: 100, showsBackground: false)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(station.name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(2)
+                    .lineSpacing(2)
+                    .foregroundStyle(playing ? Color.accentColor : .primary)
+                if let shownSubtitle {
+                    Text(shownSubtitle)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(11)
-            .frame(width: 150, height: 188, alignment: .topLeading)
-            .background(Color(.controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.quaternary, lineWidth: 0.8)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
-        .focusable(false)
+        .padding(11)
+        .frame(width: 150, height: 188, alignment: .topLeading)
+        .background(Color(.controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(.quaternary, lineWidth: 0.8)
+        }
+        .onTapGesture { player.play(station) }
     }
 }
 
