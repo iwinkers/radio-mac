@@ -12,8 +12,10 @@ final class Updater {
     static let shared = Updater()
 
     private static let repo = "iwinkers/radio-mac"
-    // 走 Releases 网页端点而非 api.github.com：匿名 API 有 60 次/小时/IP 限额，
-    // 多机共用出口 IP 很容易被限流 403；网页 latest 页不占 API 额度，302 落到 tag 页。
+    // 两条线路互为容错：先 API（JSON），不通/限流时回退 Releases 网页（HTML）。
+    // 匿名 API 有 60 次/小时/IP 限额；网页 latest 页不占 API 额度。任一可用即能查出版本。
+    private static let apiURL =
+        URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
     private static let latestPage =
         URL(string: "https://github.com/\(repo)/releases/latest")!
 
@@ -30,24 +32,7 @@ final class Updater {
     func checkForUpdates(interactive: Bool) {
         Task {
             do {
-                var req = RadioHTTP.request(for: Self.latestPage)
-                // 更新检查强制忽略本地缓存，避免复用旧的 latest 响应导致误判为最新。
-                req.cachePolicy = .reloadIgnoringLocalCacheData
-                req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-                let (data, resp) = try await URLSession.shared.data(for: req)
-                guard let http = resp as? HTTPURLResponse else {
-                    throw UpdateError.network
-                }
-                if http.statusCode == 403 || http.statusCode == 429 {
-                    log.error("更新接口限流 \(http.statusCode, privacy: .public)")
-                    throw UpdateError.rateLimited
-                }
-                guard http.statusCode == 200 else {
-                    let code = http.statusCode
-                    log.error("更新检查 HTTP \(code, privacy: .public)")
-                    throw UpdateError.network
-                }
-                guard let latest = Self.parseTag(from: data) else {
+                guard let latest = try await fetchLatest(), !latest.isEmpty else {
                     throw UpdateError.parse
                 }
                 let cmp = compareVersion(latest, currentVersion)
@@ -63,6 +48,36 @@ final class Updater {
                 if interactive { showFailure(error: error) }
             }
         }
+    }
+
+    /// 双端点容错：先 API（JSON），失败回退 Releases 网页（HTML）。任一可用即返回版本号。
+    private func fetchLatest() async throws -> String? {
+        if let tag = try? await fetchTag(from: Self.apiURL, parser: Self.parseAPITag) {
+            return tag
+        }
+        if let tag = try? await fetchTag(from: Self.latestPage, parser: Self.parseTag(from:)) {
+            return tag
+        }
+        throw UpdateError.network
+    }
+
+    private func fetchTag(from url: URL, parser: (Data) -> String?) async throws -> String? {
+        var req = RadioHTTP.request(for: url)
+        // 更新检查强制忽略本地缓存，避免复用旧的 latest 响应导致误判为最新。
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            throw UpdateError.network
+        }
+        return parser(data)
+    }
+
+    /// 解析 API JSON 的 tag_name。
+    private static func parseAPITag(from data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tag = obj["tag_name"] as? String else { return nil }
+        return tag
     }
 
     /// 从 latest 页 HTML 解析发行标签（vX.Y.Z），优先 og:title / <title>，兜底全页首个版本号。
