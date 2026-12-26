@@ -21,6 +21,11 @@ final class RadioStore: ObservableObject {
     @Published var lastMessage: String?
     /// 源站标记为「新上线」的电台标识（tvgId / sid）集合。
     @Published var freshIds: Set<String> = []
+    /// 远程节目单（按电台 id），由后台惰性拉取，供发现页两段使用。
+    @Published var remotePrograms: [String: [ProgramItem]] = [:]
+    private var remoteCache: [String: (programs: [ProgramItem], expires: Date)] = [:]
+    private var remoteInflight = Set<String>()
+    private let remoteTTL: TimeInterval = 3600
 
     let dbURL: URL
     let cloud = CloudSync.shared
@@ -40,9 +45,12 @@ final class RadioStore: ObservableObject {
         Task { [weak self] in await self?.bootstrapEpgIfEmpty() }
     }
 
-    /// 启动兜底：旧快照没有任何节目单（byId/byName 均空）时，后台刷新一次订阅以拉取 EPG。
+    /// 启动兜底：旧快照没有节目单，或在线台还没带上远程节目单接口描述时，后台刷新一次订阅。
     func bootstrapEpgIfEmpty() async {
-        guard epg.byName.isEmpty, epg.byId.isEmpty, !subs.isEmpty, !isBusy else { return }
+        guard !subs.isEmpty, !isBusy else { return }
+        let hasSchema = stations.contains { $0.epgSchema != nil }
+        let epgEmpty = epg.byName.isEmpty && epg.byId.isEmpty
+        guard epgEmpty || !hasSchema else { return }
         await refreshAll()
     }
 
@@ -397,7 +405,8 @@ final class RadioStore: ObservableObject {
 
     /// 发现页「正在直播」：当前有节目正在播出的电台，按当前节目开播时间由近到远（刚开播在前）。
     func liveNowStations() -> [RadioStation] {
-        stations.compactMap { s -> (RadioStation, Date)? in
+        preloadRemoteEPG(for: stations)
+        return stations.compactMap { s -> (RadioStation, Date)? in
             guard let start = currentNext(for: s).cur?.start else { return nil }
             return (s, start)
         }
@@ -407,7 +416,8 @@ final class RadioStore: ObservableObject {
 
     /// 发现页「即将播出」：当前之后还有节目的电台，按下一档开播时间由早到晚（马上开播在前）。
     func upcomingStations() -> [RadioStation] {
-        stations.compactMap { s -> (RadioStation, Date)? in
+        preloadRemoteEPG(for: stations)
+        return stations.compactMap { s -> (RadioStation, Date)? in
             guard let start = currentNext(for: s).next?.start else { return nil }
             return (s, start)
         }
@@ -430,8 +440,40 @@ final class RadioStore: ObservableObject {
         var list = resolve(station.programs)
         if let ext = epg.byId[station.tvgId] { list.append(contentsOf: resolve(ext)) }
         else if let ext = epg.byName[EPGParser.normalizeName(station.name)] { list.append(contentsOf: resolve(ext)) }
+        if let rem = remotePrograms[station.id] { list.append(contentsOf: resolve(rem)) }
         list.sort { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
         return list
+    }
+
+    /// 惰性拉取单台远程节目单（带 TTL 缓存与并发去重），失败静默不影响列表。
+    func ensureRemoteEPG(for station: RadioStation) {
+        guard let schema = station.epgSchema, !schema.url.isEmpty else { return }
+        let key = station.id
+        if let cached = remoteCache[key], cached.expires > Date() {
+            if remotePrograms[key] != cached.programs { remotePrograms[key] = cached.programs }
+            return
+        }
+        if remoteInflight.contains(key) { return }
+        remoteInflight.insert(key)
+        Task { [weak self] in
+            do {
+                let progs = try await RemoteEPGFetcher.fetch(schema: schema)
+                await MainActor.run {
+                    guard let self else { return }
+                    self.remoteCache[key] = (progs, Date().addingTimeInterval(self.remoteTTL))
+                    self.remotePrograms[key] = progs
+                    self.remoteInflight.remove(key)
+                }
+            } catch {
+                await MainActor.run { self?.remoteInflight.remove(key) }
+            }
+        }
+    }
+
+    /// 对一批电台按需触发远程节目单拉取（仅拉有接口且未缓存的，限制首批数量避免并发过高）。
+    func preloadRemoteEPG(for list: [RadioStation]) {
+        let schemed = list.filter { $0.epgSchema != nil }
+        for s in schemed.prefix(60) { ensureRemoteEPG(for: s) }
     }
 
     func currentNext(for station: RadioStation) -> (cur: ProgramItem?, next: ProgramItem?) {

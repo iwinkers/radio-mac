@@ -11,6 +11,25 @@ struct ProgramItem: Codable, Equatable, Identifiable {
     var stopRaw: String?
 }
 
+/// 源站附带的远程节目单接口描述（epg_api）。字段均为接口 schema 中的字段路径或常量。
+struct RemoteEPG: Codable, Equatable {
+    var url: String = ""
+    var method: String = "GET"
+    var body: String = ""
+    var headers: [String: String] = [:]
+    /// 节目数组在返回 JSON 中的点路径（支持数组下标，如 con.0.progamlist）。
+    var list: String = ""
+    /// 数组内每项再取子数组的字段名（一层嵌套）。
+    var nestedList: String = ""
+    var title: String = ""
+    var desc: String = ""
+    var start: String = ""
+    var stop: String = ""
+    /// 节目日期字段（HH:MM 类时间需配合挂载日期）。
+    var datePath: String = ""
+    var timezone: String = ""
+}
+
 // MARK: - 电台
 
 struct RadioStation: Codable, Identifiable, Equatable {
@@ -26,6 +45,8 @@ struct RadioStation: Codable, Identifiable, Equatable {
     var bitrate: String
     var homepage: String
     var programs: [ProgramItem]
+    /// 远程节目单接口描述（来自在线源站 epg_api），旧快照为 nil。
+    var epgSchema: RemoteEPG? = nil
 }
 
 // MARK: - 订阅源

@@ -239,6 +239,31 @@ enum ListParser {
         let rawBitrate = pick(["bitrate","bitrate_kbps","kbps","rate"])
         // 源列表测不到有效码率时常填 0 占位，0 视同缺失，不展示为「0 kbps」
         let bitrate = rawBitrate.trimmingCharacters(in: .whitespaces) == "0" ? "" : rawBitrate
+
+        var epgSchema: RemoteEPG? = nil
+        if let api = dict["epg_api"] as? [String: Any] {
+            func apiStr(_ k: String) -> String {
+                guard let v = api[k], !(v is NSNull) else { return "" }
+                return String(describing: v)
+            }
+            var headers: [String: String] = [:]
+            if let h = api["headers"] as? [String: Any] {
+                for (k, v) in h { if !(v is NSNull) { headers[k] = String(describing: v) } }
+            }
+            epgSchema = RemoteEPG(
+                url: apiStr("url"),
+                method: apiStr("method").isEmpty ? "GET" : apiStr("method"),
+                body: apiStr("body"),
+                headers: headers,
+                list: apiStr("list"),
+                nestedList: apiStr("nested_list"),
+                title: apiStr("title"),
+                desc: apiStr("desc"),
+                start: apiStr("start"),
+                stop: apiStr("stop"),
+                datePath: apiStr("date_path"),
+                timezone: apiStr("time_zone"))
+        }
         return RadioStation(
             id: tvgId.isEmpty ? "\(subId)#\(index)#\(url)" : tvgId,
             subId: subId, tvgId: tvgId,
@@ -251,7 +276,8 @@ enum ListParser {
             codec: codec,
             bitrate: bitrate,
             homepage: pick(["homepage","homepage_url","website"]),
-            programs: programs)
+            programs: programs,
+            epgSchema: epgSchema)
     }
 
     static func program(from dict: [String: Any]) -> ProgramItem {
