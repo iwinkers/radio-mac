@@ -613,6 +613,10 @@ struct SearchTabView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .font(.system(size: 15, weight: .medium))
+        .frame(height: 38)
+        .frame(width: 340)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private var grid: some View {
