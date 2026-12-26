@@ -11,6 +11,14 @@ struct ProgramItem: Codable, Equatable, Identifiable {
     var stopRaw: String?
 }
 
+/// 发现页复用的电台 + 节目单条目：一次扫描同时算出当前/下一档，卡片直接取用，避免重复解析。
+struct StationEPG: Identifiable {
+    let id: String
+    let station: RadioStation
+    let cur: ProgramItem?
+    let next: ProgramItem?
+}
+
 /// 源站附带的远程节目单接口描述（epg_api）。字段均为接口 schema 中的字段路径或常量。
 struct RemoteEPG: Codable, Equatable {
     var url: String = ""

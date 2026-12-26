@@ -26,6 +26,8 @@ final class RadioStore: ObservableObject {
     private var remoteCache: [String: (programs: [ProgramItem], expires: Date)] = [:]
     private var remoteInflight = Set<String>()
     private let remoteTTL: TimeInterval = 3600
+    /// 解析后的节目单缓存（按 station.id）；stations / epg / 远程节目单变化时失效。
+    private var programCache: [String: [ProgramItem]] = [:]
 
     let dbURL: URL
     let cloud = CloudSync.shared
@@ -192,6 +194,7 @@ final class RadioStore: ObservableObject {
             let insertAt = stations.firstIndex { $0.subId == sub.id } ?? stations.endIndex
             stations.removeAll { $0.subId == sub.id }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
+            invalidateProgramCache()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
 
@@ -258,6 +261,7 @@ final class RadioStore: ObservableObject {
             let insertAt = stations.firstIndex { $0.subId == subId } ?? stations.endIndex
             stations.removeAll { $0.subId == subId }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
+            invalidateProgramCache()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
 
@@ -288,6 +292,7 @@ final class RadioStore: ObservableObject {
     func removeSub(_ sub: Subscription) {
         subs.removeAll { $0.id == sub.id }
         stations.removeAll { $0.subId == sub.id }
+        invalidateProgramCache()
         save()
         refreshLogoCache()
     }
@@ -303,6 +308,7 @@ final class RadioStore: ObservableObject {
     private func mergeEPG(_ fresh: EPGStore) {
         epg.byId.merge(fresh.byId) { _, new in new }
         epg.byName.merge(fresh.byName) { _, new in new }
+        invalidateProgramCache()
     }
 
     // MARK: 收藏
@@ -404,25 +410,25 @@ final class RadioStore: ObservableObject {
     }
 
     /// 发现页「正在直播」：当前有节目正在播出的电台，按当前节目开播时间由近到远（刚开播在前）。
-    func liveNowStations() -> [RadioStation] {
+    func liveNowEntries() -> [StationEPG] {
         preloadRemoteEPG(for: stations)
-        return stations.compactMap { s -> (RadioStation, Date)? in
-            guard let start = currentNext(for: s).cur?.start else { return nil }
-            return (s, start)
+        return stations.compactMap { s -> StationEPG? in
+            let c = currentNext(for: s)
+            guard c.cur?.start != nil else { return nil }
+            return StationEPG(id: s.id, station: s, cur: c.cur, next: c.next)
         }
-        .sorted { $0.1 > $1.1 }
-        .map { $0.0 }
+        .sorted { $0.cur!.start! > $1.cur!.start! }
     }
 
     /// 发现页「即将播出」：当前之后还有节目的电台，按下一档开播时间由早到晚（马上开播在前）。
-    func upcomingStations() -> [RadioStation] {
+    func upcomingEntries() -> [StationEPG] {
         preloadRemoteEPG(for: stations)
-        return stations.compactMap { s -> (RadioStation, Date)? in
-            guard let start = currentNext(for: s).next?.start else { return nil }
-            return (s, start)
+        return stations.compactMap { s -> StationEPG? in
+            let c = currentNext(for: s)
+            guard c.next?.start != nil else { return nil }
+            return StationEPG(id: s.id, station: s, cur: c.cur, next: c.next)
         }
-        .sorted { $0.1 < $1.1 }
-        .map { $0.0 }
+        .sorted { $0.next!.start! < $1.next!.start! }
     }
 
     // MARK: 节目单
@@ -437,20 +443,28 @@ final class RadioStore: ObservableObject {
     }
 
     func programs(for station: RadioStation) -> [ProgramItem] {
+        if let cached = programCache[station.id] { return cached }
         var list = resolve(station.programs)
         if let ext = epg.byId[station.tvgId] { list.append(contentsOf: resolve(ext)) }
         else if let ext = epg.byName[EPGParser.normalizeName(station.name)] { list.append(contentsOf: resolve(ext)) }
         if let rem = remotePrograms[station.id] { list.append(contentsOf: resolve(rem)) }
         list.sort { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
+        programCache[station.id] = list
         return list
     }
+
+    /// stations / epg 整体变化后清空节目单解析缓存。
+    private func invalidateProgramCache() { programCache.removeAll() }
 
     /// 惰性拉取单台远程节目单（带 TTL 缓存与并发去重），失败静默不影响列表。
     func ensureRemoteEPG(for station: RadioStation) {
         guard let schema = station.epgSchema, !schema.url.isEmpty else { return }
         let key = station.id
         if let cached = remoteCache[key], cached.expires > Date() {
-            if remotePrograms[key] != cached.programs { remotePrograms[key] = cached.programs }
+            if remotePrograms[key] != cached.programs {
+                remotePrograms[key] = cached.programs
+                programCache.removeValue(forKey: key)
+            }
             return
         }
         if remoteInflight.contains(key) { return }
@@ -462,6 +476,7 @@ final class RadioStore: ObservableObject {
                     guard let self else { return }
                     self.remoteCache[key] = (progs, Date().addingTimeInterval(self.remoteTTL))
                     self.remotePrograms[key] = progs
+                    self.programCache.removeValue(forKey: key)
                     self.remoteInflight.remove(key)
                 }
             } catch {

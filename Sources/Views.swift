@@ -466,15 +466,13 @@ struct DiscoverTabView: View {
     @Binding var selection: SidebarTab?
 
     var body: some View {
+        let live = store.liveNowEntries()
+        let upcoming = store.upcomingEntries()
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
                 freshSection
-                if !store.liveNowStations().isEmpty {
-                    liveSection
-                }
-                if !store.upcomingStations().isEmpty {
-                    upcomingSection
-                }
+                if !live.isEmpty { liveSection(live) }
+                if !upcoming.isEmpty { upcomingSection(upcoming) }
             }
             .padding(.horizontal, 24)
             .padding(.top, 0)
@@ -502,15 +500,14 @@ struct DiscoverTabView: View {
         }
     }
 
-    private var liveSection: some View {
+    private func liveSection(_ entries: [StationEPG]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "正在直播", showsChevron: true)
             HorizontalCarousel {
                 HStack(spacing: 16) {
-                    ForEach(store.liveNowStations()) { station in
-                        let prog = store.currentNext(for: station)
-                        StationCard(station: station, playing: player.current?.id == station.id,
-                                    subtitle: prog.cur?.title)
+                    ForEach(entries) { e in
+                        StationCard(station: e.station, playing: player.current?.id == e.station.id,
+                                    subtitle: e.cur?.title)
                             .frame(width: 150)
                     }
                 }
@@ -520,15 +517,14 @@ struct DiscoverTabView: View {
         }
     }
 
-    private var upcomingSection: some View {
+    private func upcomingSection(_ entries: [StationEPG]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "即将播出", showsChevron: true)
             HorizontalCarousel {
                 HStack(spacing: 16) {
-                    ForEach(store.upcomingStations()) { station in
-                        let prog = store.currentNext(for: station)
-                        StationCard(station: station, playing: player.current?.id == station.id,
-                                    subtitle: prog.next?.title)
+                    ForEach(entries) { e in
+                        StationCard(station: e.station, playing: player.current?.id == e.station.id,
+                                    subtitle: e.next?.title)
                             .frame(width: 150)
                     }
                 }
@@ -852,16 +848,17 @@ struct RadioTabView: View {
     @State private var showEmpty = false
 
     var body: some View {
+        let list = store.filteredStations()
         VStack(spacing: 0) {
             chips
             if store.stations.isEmpty {
                 emptyState
-            } else if store.filteredStations().isEmpty {
+            } else if list.isEmpty {
                 Spacer()
                 Text("没有匹配的电台").foregroundStyle(.secondary)
                 Spacer()
             } else {
-                StationListView(stations: store.filteredStations())
+                StationListView(stations: list)
             }
         }
         .ignoresSafeArea(.container, edges: .top)
