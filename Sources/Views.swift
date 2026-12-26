@@ -827,7 +827,7 @@ struct StationCard: View {
             }
             .padding(11)
             .frame(width: 150, height: 188, alignment: .topLeading)
-            .background(Color(.controlBackgroundColor))
+            .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1115,7 +1115,7 @@ struct LibraryTabView: View {
                     }
                 }
             }
-            .background(Color(.controlBackgroundColor))
+            .background(.regularMaterial)
             .cornerRadius(14)
         }
     }
