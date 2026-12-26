@@ -70,6 +70,7 @@ struct RootView: View {
                     PlayerBar()
                 }
             }
+            .background(GlassBackground().ignoresSafeArea())
         }
         .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
         .sheet(isPresented: $showImport) { ImportLocalSheet() }
@@ -399,8 +400,8 @@ struct StationListView: View {
                         LazyVStack(spacing: 0) {
                             StationRows(items: group.items)
                         }
-                        .background(Color(.controlBackgroundColor))
-                        .cornerRadius(14)
+                        // 与应用搭一致：行直接落在窗口灰玻璃底上，不再垫一层纯白卡片
+                        .background(Color.clear)
                     }
                 }
             }
@@ -409,6 +410,7 @@ struct StationListView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .contentMargins(.top, 14, for: .scrollContent)
+        .scrollContentBackground(.hidden)
     }
 }
 
@@ -457,6 +459,7 @@ struct DiscoverTabView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .contentMargins(.top, 14, for: .scrollContent)
+        .scrollContentBackground(.hidden)
         .navigationTitle("")
     }
 
@@ -597,6 +600,12 @@ struct RadioTabView: View {
             }
         }
         .navigationTitle("")
+        .onAppear { selectFirstSubscription() }
+    }
+
+    /// 进入广播页默认选中第一个订阅源（如「少年先生的电台」）。
+    private func selectFirstSubscription() {
+        store.activeFilter = store.subs.first?.id ?? "all"
     }
 
     private var chips: some View {
@@ -748,6 +757,7 @@ struct FavList: View {
         .listStyle(.plain)
         .ignoresSafeArea(.container, edges: .top)
         .contentMargins(.top, 14, for: .scrollContent)
+        .scrollContentBackground(.hidden)
     }
 
     @ViewBuilder
@@ -794,6 +804,7 @@ struct LibraryTabView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .contentMargins(.top, 14, for: .scrollContent)
+        .scrollContentBackground(.hidden)
         .navigationTitle("")
         .sheet(item: $editTarget) { sub in
             SubscriptionSettingsSheet(sub: sub)
