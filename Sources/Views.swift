@@ -608,21 +608,8 @@ struct SearchTabView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Text("搜索")
-                .font(.system(size: 26, weight: .bold))
-            Spacer()
-            Button {
-                SettingsWindowController.shared.show()
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 17))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .focusable(false)
-            .help("设置")
-        }
+        Text("搜索")
+            .font(.system(size: 26, weight: .bold))
     }
 
     private var searchField: some View {
