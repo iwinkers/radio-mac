@@ -79,9 +79,12 @@ struct LogoView: View {
     let size: CGFloat
 
     var body: some View {
-        if let data, let img = NSImage(data: data) {
+        if let data, let img = Self.squareWhite(data) {
+            // 预渲染正方形白底居中位图：横图不裁切，且绕开 Link 模板染色
             Image(nsImage: img)
+                .renderingMode(.original)
                 .resizable()
+                .interpolation(.high)
                 .scaledToFill()
                 .frame(width: size, height: size)
                 .cornerRadius(size * 0.18)
@@ -94,6 +97,24 @@ struct LogoView: View {
                     .foregroundStyle(.secondary))
                 .frame(width: size, height: size)
         }
+    }
+
+    /// 把任意比例台标预渲染成正方形白底、居中留白的位图
+    static func squareWhite(_ data: Data) -> NSImage? {
+        guard let src = NSImage(data: data), src.size.width > 0, src.size.height > 0 else { return nil }
+        let side: CGFloat = 256
+        let out = NSImage(size: NSSize(width: side, height: side))
+        out.lockFocus()
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: side, height: side).fill()
+        let margin = side * 0.10
+        let box = side - 2 * margin
+        let scale = min(box / src.size.width, box / src.size.height)
+        let w = src.size.width * scale, h = src.size.height * scale
+        src.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h),
+                 from: .zero, operation: .sourceOver, fraction: 1)
+        out.unlockFocus()
+        return out
     }
 }
 
