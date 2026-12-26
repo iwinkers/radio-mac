@@ -29,6 +29,11 @@ enum WindowAppearance {
 /// 设置页：目前只有「窗口背景」一项
 struct SettingsView: View {
     @AppStorage(WindowAppearance.key) private var opaqueBackground = false
+    @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
+
+    private var opacityPercent: String {
+        "\(Int((sidebarOpacity * 100).rounded()))%"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -50,6 +55,37 @@ struct SettingsView: View {
                 Toggle("", isOn: $opaqueBackground)
                     .toggleStyle(.switch)
                     .labelsHidden()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 1)
+            )
+
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("侧边栏透明度")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    Text("调整侧栏背景的实底程度，越靠右越不透出桌面。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                HStack(spacing: 10) {
+                    Slider(value: $sidebarOpacity, in: 0...1)
+                        .frame(width: 160)
+                        .tint(.accentColor)
+                    Text(opacityPercent)
+                        .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, alignment: .trailing)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)

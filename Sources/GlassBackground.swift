@@ -32,3 +32,31 @@ struct GlassBackground: NSViewRepresentable {
         v.subviews.last?.layer?.backgroundColor = NSColor.white.withAlphaComponent(tint).cgColor
     }
 }
+
+/// 侧边栏背景：底层毛玻璃，上层按透明度叠一层窗口底色；opacity 越高侧栏越实、越不透桌面。
+struct SidebarBackground: NSViewRepresentable {
+    var opacity: CGFloat
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        let fx = NSVisualEffectView()
+        fx.material = .underWindowBackground
+        fx.blendingMode = .behindWindow
+        fx.state = .active
+        fx.autoresizingMask = [.width, .height]
+        fx.frame = container.bounds
+        container.addSubview(fx)
+        let overlay = NSView()
+        overlay.wantsLayer = true
+        overlay.autoresizingMask = [.width, .height]
+        overlay.frame = container.bounds
+        container.addSubview(overlay)
+        return container
+    }
+
+    func updateNSView(_ v: NSView, context: Context) {
+        guard let overlay = v.subviews.last else { return }
+        overlay.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(opacity).cgColor
+    }
+}

@@ -121,6 +121,7 @@ struct SidebarView: View {
     @Binding var selection: SidebarTab?
     @Binding var search: String
     @FocusState private var searchFocused: Bool
+    @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
 
     var body: some View {
         VStack(spacing: 0) {
@@ -130,6 +131,7 @@ struct SidebarView: View {
                 .padding(.bottom, 8)
             sidebarList
         }
+        .background(SidebarBackground(opacity: sidebarOpacity).ignoresSafeArea(.container, edges: .top))
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 searchFocused = true
@@ -151,6 +153,7 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
         .contentMargins(.top, 2, for: .scrollContent)
     }
 
@@ -321,7 +324,14 @@ struct BrandHeader: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            BrandIcon(size: 40)
+            Button {
+                SettingsWindowController.shared.show()
+            } label: {
+                BrandIcon(size: 40)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help("设置")
             VStack(alignment: .leading, spacing: 2) {
                 Text("少年先生的电台")
                     .font(.system(size: 19.5, weight: .semibold))
