@@ -14,7 +14,12 @@ enum TimeParse {
         guard let m = xmltvRegex.firstMatch(in: s, range: range) else {
             return ISO8601DateFormatter().date(from: s)
         }
-        func group(_ i: Int) -> Int { Int(s[Range(m.range(at: i), in: s)!]) ?? 0 }
+        // 第 6 组（秒）为可选，缺省时 range 为 NSNotFound；安全取 0，禁止强制解包。
+        func group(_ i: Int) -> Int {
+            guard m.range(at: i).location != NSNotFound,
+                  let r = Range(m.range(at: i), in: s) else { return 0 }
+            return Int(s[r]) ?? 0
+        }
         var comps = DateComponents()
         comps.year = group(1); comps.month = group(2); comps.day = group(3)
         comps.hour = group(4); comps.minute = group(5); comps.second = group(6)
@@ -26,7 +31,11 @@ enum TimeParse {
         let s = raw.trimmingCharacters(in: .whitespaces)
         let range = NSRange(s.startIndex..., in: s)
         guard let m = hmRegex.firstMatch(in: s, range: range) else { return nil }
-        func group(_ i: Int) -> Int { Int(s[Range(m.range(at: i), in: s)!]) ?? 0 }
+        func group(_ i: Int) -> Int {
+            guard m.range(at: i).location != NSNotFound,
+                  let r = Range(m.range(at: i), in: s) else { return 0 }
+            return Int(s[r]) ?? 0
+        }
         var d = Calendar.current.dateComponents([.year,.month,.day], from: base)
         d.hour = group(1); d.minute = group(2); d.second = 0
         return Calendar.current.date(from: d)
@@ -35,9 +44,15 @@ enum TimeParse {
     static func date(startRaw: String?, stopRaw: String?, base: Date) -> (Date?, Date?) {
         func resolve(_ raw: String?) -> Date? {
             guard let raw, !raw.isEmpty else { return nil }
-            if raw.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(raw) }
-            if raw.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(raw, base: base) }
-            return ISO8601DateFormatter().date(from: raw)
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            // epoch 秒（10 位）/毫秒（13 位），优先于 xmltv 纯数字判断，避免时间戳被当成日期串解析。
+            if let n = Int64(t), t.count == 10 || t.count == 13 {
+                return t.count == 13 ? Date(timeIntervalSince1970: Double(n) / 1000)
+                                    : Date(timeIntervalSince1970: Double(n))
+            }
+            if t.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(t) }
+            if t.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(t, base: base) }
+            return ISO8601DateFormatter().date(from: t)
         }
         return (resolve(startRaw), resolve(stopRaw))
     }
