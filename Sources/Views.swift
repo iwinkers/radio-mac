@@ -1088,8 +1088,8 @@ struct LibraryTabView: View {
     }
 
     private var subscriptionSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
                 Text("订阅源 · \(store.subs.count)")
                     .font(.subheadline).fontWeight(.semibold)
                     .foregroundStyle(.secondary)
@@ -1098,28 +1098,27 @@ struct LibraryTabView: View {
                     Label("导入本地", systemImage: "folder")
                 }
                 .buttonStyle(.borderless)
-                .font(.system(size: 13))
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .modifier(GlassCapsule())
                 Button { onAdd() } label: {
                     Label("添加", systemImage: "plus")
                 }
                 .buttonStyle(.borderless)
-                .font(.system(size: 13))
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .modifier(GlassCapsule())
             }
-            .padding(.horizontal, 14)
-            VStack(spacing: 0) {
+            .padding(.horizontal, 4)
+            VStack(spacing: 12) {
                 ForEach(store.subs) { sub in
                     SubscriptionRowView(
                         sub: sub,
                         onRefresh: { Task { await store.refreshSub(sub) } },
                         onRename: { editTarget = sub },
                         onDelete: { deleteTarget = sub })
-                    if sub.id != store.subs.last?.id {
-                        Divider()
-                    }
                 }
             }
-            .background(.regularMaterial)
-            .cornerRadius(14)
         }
     }
 }
@@ -1186,27 +1185,54 @@ struct SubscriptionRowView: View {
     let onRename: () -> Void
     let onDelete: () -> Void
 
+    @State private var hovering = false
+
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sub.name).font(.headline)
-                Text(statusText).font(.subheadline).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.secondary.opacity(0.14))
+                .frame(width: 42, height: 42)
+                .overlay {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(sub.name).font(.headline).lineLimit(1)
+                Text(statusText).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 if sub.status == "error" {
-                    Text(sub.error).font(.caption).foregroundStyle(.red)
+                    Text(sub.error).font(.caption).foregroundStyle(.red).lineLimit(2)
                 }
             }
-            Spacer()
+            Spacer(minLength: 0)
             HStack(spacing: 4) {
-                Button { onRefresh() } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.plain).help("刷新").focusable(false)
-                Button { onRename() } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.plain).help("编辑").focusable(false)
-                Button { onDelete() } label: { Image(systemName: "trash").foregroundStyle(.red) }
-                    .buttonStyle(.plain).help("删除").focusable(false)
+                actionButton("arrow.clockwise", help: "刷新", action: onRefresh)
+                actionButton("pencil", help: "编辑", action: onRename)
+                actionButton("trash", help: "删除", destructive: true, action: onDelete)
             }
         }
-        .padding(.vertical, 4)
         .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.white.opacity(hovering ? 0.06 : 0))
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onHover { hovering = $0 }
+    }
+
+    private func actionButton(_ symbol: String, help: String, destructive: Bool = false,
+                              action: @escaping () -> Void) -> some View {
+        Button { action() } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(destructive ? Color.red.opacity(0.85) : .secondary)
+                .frame(width: 28, height: 28)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .focusable(false)
     }
 
     private var statusText: String {
