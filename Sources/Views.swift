@@ -568,6 +568,7 @@ struct StationCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(12)
+            .frame(width: 150, height: 216, alignment: .topLeading)
             .background(Color(.controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
