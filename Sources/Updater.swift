@@ -112,7 +112,8 @@ final class Updater {
 
     private func components(_ raw: String) -> [Int] {
         let cleaned = raw.lowercased().replacingOccurrences(of: "v", with: "")
-        return cleaned.split(whereSeparator: { !$0.isNumber && $0 != "." })
+        // 非数字字符（小数点、v、空格等）一律作为分段分隔，避免点号留在片段内导致 Int 解析失败。
+        return cleaned.split(whereSeparator: { !$0.isNumber })
             .compactMap { Int($0) }
     }
 
