@@ -19,6 +19,8 @@ final class RadioStore: ObservableObject {
     @Published var search = ""
     @Published var isBusy = false
     @Published var lastMessage: String?
+    /// 源站标记为「新上线」的电台标识（tvgId / sid）集合。
+    @Published var freshIds: Set<String> = []
 
     let dbURL: URL
     let cloud = CloudSync.shared
@@ -46,6 +48,7 @@ final class RadioStore: ObservableObject {
         stations = snap.stations
         favs = Set(snap.favs)
         favOrder = (snap.favOrder ?? []).filter { favs.contains($0) }
+        freshIds = Set(snap.freshIds ?? [])
         epg = snap.epg
         refreshLogoCache()
     }
@@ -58,7 +61,7 @@ final class RadioStore: ObservableObject {
     }
 
     private func save() {
-        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), favOrder: favOrder, epg: epg)
+        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), favOrder: favOrder, freshIds: Array(freshIds), epg: epg)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: dbURL)
         // 同步一份到小组件容器 Documents，供沙盒内桌面小组件读取
@@ -170,16 +173,19 @@ final class RadioStore: ObservableObject {
             }.value
             if parsed.stations.isEmpty { throw RadioError.empty }
 
+            // 原位替换该源电台，避免删后追加打乱数组顺序、导致刷新间卡片跳变
+            let insertAt = stations.firstIndex { $0.subId == sub.id } ?? stations.endIndex
             stations.removeAll { $0.subId == sub.id }
-            stations.append(contentsOf: parsed.stations)
+            stations.insert(contentsOf: parsed.stations, at: insertAt)
+            if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
 
             let epgTarget = sub.epgUrl.isEmpty ? parsed.defaultEpg : sub.epgUrl
             if !epgTarget.isEmpty {
                 do {
                     let epgText = try await fetchText(epgTarget)
-                    let fresh = EPGParser.parse(text: epgText)
-                    mergeEPG(fresh)
+                    let epgFresh = EPGParser.parse(text: epgText)
+                    mergeEPG(epgFresh)
                 } catch {
                     // 节目单失败不阻断电台列表
                 }
@@ -215,7 +221,7 @@ final class RadioStore: ObservableObject {
         save()
 
         // 后台读取并解析文件，避免大清单阻塞主线程
-        let parsed: (stations: [RadioStation], defaultEpg: String)
+        let parsed: (stations: [RadioStation], defaultEpg: String, fresh: [String])
         do {
             parsed = try await Task.detached {
                 let text = try String(contentsOf: fileURL, encoding: .utf8)
@@ -234,8 +240,10 @@ final class RadioStore: ObservableObject {
         do {
             if parsed.stations.isEmpty { throw RadioError.empty }
 
+            let insertAt = stations.firstIndex { $0.subId == subId } ?? stations.endIndex
             stations.removeAll { $0.subId == subId }
-            stations.append(contentsOf: parsed.stations)
+            stations.insert(contentsOf: parsed.stations, at: insertAt)
+            if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
 
             let epgTarget = sub.epgUrl.isEmpty ? parsed.defaultEpg : sub.epgUrl
@@ -369,9 +377,15 @@ final class RadioStore: ObservableObject {
 
     // MARK: 发现页
 
-    /// 发现页「新鲜上线」：最新加入的一批电台（数组末尾为后导入）。
+    /// 发现页「新鲜上线」：优先展示源站标记为新上线的电台，不足时补其余电台。
     func latestStations(_ count: Int = 12) -> [RadioStation] {
-    Array(stations.suffix(count))
+        func key(_ s: RadioStation) -> String { s.tvgId.isEmpty ? s.url : s.tvgId }
+        let hit = stations.filter { freshIds.contains(key($0)) }
+        guard hit.count < count else { return Array(hit.prefix(count)) }
+        var result = hit
+        let rest = stations.filter { !freshIds.contains(key($0)) }
+        result.append(contentsOf: rest.prefix(count - hit.count))
+        return result
     }
 
     /// 发现页「正在直播」：当前有节目正在播出的电台，按当前节目开播时间由近到远（刚开播在前）。

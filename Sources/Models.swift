@@ -56,6 +56,8 @@ struct RadioSnapshot: Codable {
     var favs: [String]
     /// 收藏电台的手动顺序（旧版本快照可能缺失，按空数组处理）。
     var favOrder: [String]?
+    /// 源站标记为「新上线」的电台标识（tvgId 或 sid）集合，旧版本快照缺失按空处理。
+    var freshIds: [String]?
     var epg: EPGStore
 }
 

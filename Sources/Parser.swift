@@ -47,7 +47,7 @@ enum TimeParse {
 
 enum ListParser {
 
-    static func parse(text: String, url: String, subId: String) -> (stations: [RadioStation], defaultEpg: String) {
+    static func parse(text: String, url: String, subId: String) -> (stations: [RadioStation], defaultEpg: String, fresh: [String]) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let fmt: String
         if trimmed.range(of: #"^\[playlist\]"#, options: .regularExpression) != nil { fmt = "pls" }
@@ -84,7 +84,7 @@ enum ListParser {
         return out
     }
 
-    private static func parseM3U(_ text: String, subId: String) -> ([RadioStation], String) {
+    private static func parseM3U(_ text: String, subId: String) -> ([RadioStation], String, [String]) {
         var stations: [RadioStation] = []
         var defaultEpg = ""
         var cur: RadioStation?
@@ -129,11 +129,11 @@ enum ListParser {
                 extGrp = ""
             }
         }
-        return (stations, defaultEpg)
+        return (stations, defaultEpg, [])
     }
 
     // --- PLS ---
-    private static func parsePLS(_ text: String, subId: String) -> ([RadioStation], String) {
+    private static func parsePLS(_ text: String, subId: String) -> ([RadioStation], String, [String]) {
         var map: [String: [String: String]] = [:]
         let re = try! NSRegularExpression(pattern: #"^(\w+)(\d+)=(.*)$"#)
         for raw in text.components(separatedBy: .newlines) {
@@ -155,11 +155,11 @@ enum ListParser {
                 group: "", tags: "", codec: "", bitrate: "", homepage: "", programs: []))
             i += 1
         }
-        return (stations, "")
+        return (stations, "", [])
     }
 
     // --- XSPF ---
-    private static func parseXSPF(_ text: String, subId: String) -> ([RadioStation], String) {
+    private static func parseXSPF(_ text: String, subId: String) -> ([RadioStation], String, [String]) {
         let parser = XMLParser(data: Data(text.utf8))
         let delegate = TrackListDelegate()
         parser.delegate = delegate
@@ -170,11 +170,11 @@ enum ListParser {
                          url: t.location, logo: t.image, group: delegate.playlistTitle,
                          tags: "", codec: "", bitrate: "", homepage: "", programs: [])
         }
-        return (stations, "")
+        return (stations, "", [])
     }
 
     // --- ASX ---
-    private static func parseASX(_ text: String, subId: String) -> ([RadioStation], String) {
+    private static func parseASX(_ text: String, subId: String) -> ([RadioStation], String, [String]) {
         let parser = XMLParser(data: Data(text.utf8))
         let delegate = TrackListDelegate()
         parser.delegate = delegate
@@ -185,7 +185,7 @@ enum ListParser {
                          url: t.location, logo: "", group: "",
                          tags: "", codec: "", bitrate: "", homepage: "", programs: [])
         }
-        return (stations, "")
+        return (stations, "", [])
     }
 
     // --- JSON ---
@@ -196,8 +196,8 @@ enum ListParser {
     static func stationDict(_ dict: [String: Any], subId: String, index: Int) -> RadioStation? {
         func pick(_ keys: [String]) -> String {
             for k in keys {
-                if let v = dict[k] as? String, !v.trimmingCharacters(in: .whitespaces).isEmpty { return v }
-                if let v = dict[k] { return String(describing: v) }
+                guard let v = dict[k], !(v is NSNull) else { continue }
+                if let s = v as? String, !s.trimmingCharacters(in: .whitespaces).isEmpty { return s }
             }
             return ""
         }
@@ -266,16 +266,18 @@ enum ListParser {
         return ProgramItem(start: sd, stop: ed, title: title, startRaw: s, stopRaw: e)
     }
 
-    private static func parseJSON(_ text: String, subId: String) -> ([RadioStation], String) {
+    private static func parseJSON(_ text: String, subId: String) -> ([RadioStation], String, [String]) {
         guard let data = text.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) else { return ([], "") }
+              let root = try? JSONSerialization.jsonObject(with: data) else { return ([], "", []) }
         var defaultEpg = ""
+        var fresh: [String] = []
         if let d = root as? [String: Any] {
             if let epgStr = d["epg"] as? String, !epgStr.isEmpty {
                 defaultEpg = epgStr
             } else if let epg = d["epg"] as? [String: Any] {
                 defaultEpg = epg["source"] as? String ?? epg["file"] as? String ?? ""
             }
+            if let f = d["fresh"] as? [String] { fresh = f }
         }
         var arr: [Any]?
         if let a = root as? [Any] { arr = a }
@@ -292,7 +294,7 @@ enum ListParser {
                 }
             }
         }
-        return (stations, defaultEpg)
+        return (stations, defaultEpg, fresh)
     }
 }
 
