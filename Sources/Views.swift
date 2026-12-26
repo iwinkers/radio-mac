@@ -935,7 +935,7 @@ struct FavTabView: View {
                 emptyState
             } else {
                 sortChips
-                content
+                FavList(stations: store.orderedFavStations)
             }
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -956,63 +956,28 @@ struct FavTabView: View {
 
     private var sortChips: some View {
         HStack(spacing: 14) {
-            ForEach(FavSort.allCases) { sort in
-                chip(sort)
+            HStack(spacing: 6) {
+                Text("手动排序").font(.system(size: 15, weight: .semibold))
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 12, weight: .medium))
             }
+            .padding(.horizontal, 18).padding(.vertical, 11)
+            .foregroundStyle(.white)
+            .background { Capsule().fill(Color.accentColor) }
+            .modifier(ChipGlass(on: true))
         }
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 20)
         .padding(.bottom, 12)
     }
-
-    private func chip(_ sort: FavSort) -> some View {
-        let on = store.favSort == sort
-        return Button {
-            store.setFavSort(sort)
-        } label: {
-            HStack(spacing: 6) {
-                Text(sort.title).font(.system(size: 15, weight: on ? .semibold : .regular))
-                if sort == .custom {
-                    Image(systemName: "hand.draw")
-                        .font(.system(size: 12, weight: .medium))
-                }
-            }
-            .padding(.horizontal, 18).padding(.vertical, 11)
-            .foregroundStyle(on ? .white : .primary)
-            .background {
-                if on {
-                    Capsule().fill(Color.accentColor)
-                } else {
-                    Capsule().fill(.ultraThinMaterial)
-                }
-            }
-            .modifier(ChipGlass(on: on))
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .contentShape(Capsule())
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch store.favSort {
-        case .custom:
-            FavList(stations: store.orderedFavStations, reorderable: true)
-        case .name:
-            FavList(stations: store.orderedFavStations, reorderable: false)
-        case .group:
-            StationListView(stations: store.orderedFavStations)
-        }
-    }
 }
 
-/// 收藏页可重排行列表；reorderable 为 true 时支持拖拽调整顺序。
+/// 收藏页可重排行列表；长按整行拖拽即可调整顺序。
 struct FavList: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
     let stations: [RadioStation]
-    let reorderable: Bool
 
     var body: some View {
         List {
@@ -1027,16 +992,10 @@ struct FavList: View {
 
     @ViewBuilder
     private var rows: some View {
-        if reorderable {
-            ForEach(stations) { station in
-                row(station)
-            }
-            .onMove(perform: store.moveFav)
-        } else {
-            ForEach(stations) { station in
-                row(station)
-            }
+        ForEach(stations) { station in
+            row(station)
         }
+        .onMove(perform: store.moveFav)
     }
 
     private func row(_ station: RadioStation) -> some View {

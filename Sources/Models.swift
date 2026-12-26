@@ -90,22 +90,3 @@ struct RadioSnapshot: Codable {
     var epg: EPGStore
 }
 
-/// 收藏页排序方式。
-enum FavSort: String, Codable, CaseIterable, Identifiable {
-    /// 手动拖拽顺序（可拖动调整）。
-    case custom
-    /// 按电台名称 A→Z。
-    case name
-    /// 按所属分类分组展示。
-    case group
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .custom: "手动排序"
-        case .name: "按名称"
-        case .group: "按分类"
-        }
-    }
-}

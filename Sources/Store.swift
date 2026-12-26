@@ -9,11 +9,6 @@ final class RadioStore: ObservableObject {
     @Published var favs: Set<String> = []
     /// 收藏电台的手动顺序（favOrder 内的 id 均属于 favs）。
     @Published var favOrder: [String] = []
-    /// 收藏页当前排序方式。
-    @Published var favSort: FavSort = {
-        if let raw = UserDefaults.standard.string(forKey: "favSort"), let s = FavSort(rawValue: raw) { return s }
-        return .custom
-    }()
     @Published var epg: EPGStore = EPGStore(byId: [:], byName: [:])
     @Published var activeFilter: String = "all"
     @Published var search = ""
@@ -324,13 +319,7 @@ final class RadioStore: ObservableObject {
         save()
     }
 
-    /// 切换收藏页排序方式并持久化。
-    func setFavSort(_ sort: FavSort) {
-        favSort = sort
-        UserDefaults.standard.set(sort.rawValue, forKey: "favSort")
-    }
-
-    /// 手动拖拽调整收藏顺序（仅在手动排序模式下调用）。
+    /// 手动拖拽调整收藏顺序。
     func moveFav(from source: IndexSet, to destination: Int) {
         favOrder.move(fromOffsets: source, toOffset: destination)
         save()
@@ -369,20 +358,13 @@ final class RadioStore: ObservableObject {
         stations.filter { favs.contains($0.id) }
     }
 
-    /// 按当前收藏排序方式返回的收藏电台；分类分组由视图层分组处理。
+    /// 收藏电台：按 favOrder 手动顺序返回，未进入顺序的新收藏排到末尾。
     var orderedFavStations: [RadioStation] {
         let fav = favStations
-        switch favSort {
-        case .custom:
-            let byId = Dictionary(uniqueKeysWithValues: fav.map { ($0.id, $0) })
-            let ordered = favOrder.compactMap { byId[$0] }
-            let tail = fav.filter { !favOrder.contains($0.id) }
-            return ordered + tail
-        case .name:
-            return fav.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
-        case .group:
-            return fav
-        }
+        let byId = Dictionary(uniqueKeysWithValues: fav.map { ($0.id, $0) })
+        let ordered = favOrder.compactMap { byId[$0] }
+        let tail = fav.filter { !favOrder.contains($0.id) }
+        return ordered + tail
     }
 
     func grouped(_ list: [RadioStation]) -> [(name: String, items: [RadioStation])] {
