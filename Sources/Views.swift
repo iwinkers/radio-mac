@@ -462,12 +462,12 @@ struct StationRows: View {
 
 struct DiscoverTabView: View {
     @EnvironmentObject private var store: RadioStore
-    @EnvironmentObject private var player: PlayerManager
     @Binding var selection: SidebarTab?
 
     var body: some View {
-        let live = store.liveNowEntries()
-        let upcoming = store.upcomingEntries(excluding: Set(live.map { $0.id }))
+        let sections = store.discoverSections()
+        let live = sections.live
+        let upcoming = sections.upcoming
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
                 freshSection
@@ -490,7 +490,7 @@ struct DiscoverTabView: View {
             HorizontalCarousel {
                 HStack(spacing: 16) {
                     ForEach(store.latestStations(12)) { station in
-                        StationCard(station: station, playing: player.current?.id == station.id)
+                        StationCard(station: station)
                             .frame(width: 150)
                     }
                 }
@@ -506,8 +506,7 @@ struct DiscoverTabView: View {
             HorizontalCarousel {
                 HStack(spacing: 16) {
                     ForEach(entries) { e in
-                        StationCard(station: e.station, playing: player.current?.id == e.station.id,
-                                    subtitle: e.cur?.title)
+                        StationCard(station: e.station, subtitle: e.cur?.title)
                             .frame(width: 150)
                     }
                 }
@@ -523,8 +522,7 @@ struct DiscoverTabView: View {
             HorizontalCarousel {
                 HStack(spacing: 16) {
                     ForEach(entries) { e in
-                        StationCard(station: e.station, playing: player.current?.id == e.station.id,
-                                    subtitle: e.next?.title)
+                        StationCard(station: e.station, subtitle: e.next?.title)
                             .frame(width: 150)
                     }
                 }
@@ -793,9 +791,10 @@ struct SectionHeader: View {
 struct StationCard: View {
     @EnvironmentObject private var player: PlayerManager
     let station: RadioStation
-    let playing: Bool
     /// 外部指定的副标题（如正在播/即将播节目名）；为空时回退到分类。
     var subtitle: String?
+
+    private var isPlaying: Bool { player.current?.id == station.id }
 
     private var fallback: String {
         station.group.isEmpty ? station.tags : station.group
@@ -817,7 +816,7 @@ struct StationCard: View {
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(2)
                         .lineSpacing(2)
-                        .foregroundStyle(playing ? Color.accentColor : .primary)
+                        .foregroundStyle(isPlaying ? Color.accentColor : .primary)
                     if let shownSubtitle {
                         Text(shownSubtitle)
                             .font(.system(size: 12.5))

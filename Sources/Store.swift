@@ -23,6 +23,17 @@ final class RadioStore: ObservableObject {
     private let remoteTTL: TimeInterval = 3600
     /// 解析后的节目单缓存（按 station.id）；stations / epg / 远程节目单变化时失效。
     private var programCache: [String: [ProgramItem]] = [:]
+    /// 发现页两段结果缓存的版本号；stations / epg / 远程节目单变化时递增使旧缓存失效。
+    private var discoverVersion = 0
+    private struct DiscoverCache {
+        let version: Int
+        let date: Date
+        let live: [StationEPG]
+        let upcoming: [StationEPG]
+    }
+    private var cachedDiscover: DiscoverCache?
+    /// 发现页两段结果缓存有效期（秒）；兜底节目临近切换边界，避免长时间不刷新。
+    private static let discoverCacheTTL: TimeInterval = 20
 
     let dbURL: URL
     let cloud = CloudSync.shared
@@ -391,31 +402,33 @@ final class RadioStore: ObservableObject {
         return result
     }
 
-    /// 发现页「正在直播」：当前有节目正在播出的电台，按当前节目开播时间由近到远（刚开播在前）。
     /// 发现页每个分段最多展示的电台数。
     private static let discoverMaxPerSection = 20
 
-    func liveNowEntries() -> [StationEPG] {
-        preloadRemoteEPG(for: stations)
-        return stations.compactMap { s -> StationEPG? in
-            let c = currentNext(for: s)
-            guard c.cur?.start != nil else { return nil }
-            return StationEPG(id: s.id, station: s, cur: c.cur, next: c.next)
+    /// 发现页「正在直播 / 即将播出」两段：单次遍历全部电台同时归类，避免两段各扫一遍；
+    /// 结果按数据版本号缓存，TTL 兜底时间边界，body 重算（切台/悬停）时直接复用。
+    func discoverSections() -> (live: [StationEPG], upcoming: [StationEPG]) {
+        if let cached = cachedDiscover, cached.version == discoverVersion,
+           Date().timeIntervalSince(cached.date) < Self.discoverCacheTTL {
+            return (cached.live, cached.upcoming)
         }
-        .sorted { $0.cur!.start! > $1.cur!.start! }
-        .prefix(Self.discoverMaxPerSection).map { $0 }
-    }
-
-    /// 发现页「即将播出」：当前之后还有节目的电台，按下一档开播时间由早到晚（马上开播在前）；排除已在「正在直播」出现的台，避免两段重复。
-    func upcomingEntries(excluding excluded: Set<String> = []) -> [StationEPG] {
         preloadRemoteEPG(for: stations)
-        return stations.compactMap { s -> StationEPG? in
+        var live: [StationEPG] = []
+        var upcoming: [StationEPG] = []
+        for s in stations {
             let c = currentNext(for: s)
-            guard !excluded.contains(s.id), c.next?.start != nil else { return nil }
-            return StationEPG(id: s.id, station: s, cur: c.cur, next: c.next)
+            if let cur = c.cur, cur.start != nil {
+                live.append(StationEPG(id: s.id, station: s, cur: c.cur, next: c.next))
+            } else if let next = c.next, next.start != nil {
+                upcoming.append(StationEPG(id: s.id, station: s, cur: c.cur, next: c.next))
+            }
         }
-        .sorted { $0.next!.start! < $1.next!.start! }
-        .prefix(Self.discoverMaxPerSection).map { $0 }
+        live.sort { $0.cur!.start! > $1.cur!.start! }
+        upcoming.sort { $0.next!.start! < $1.next!.start! }
+        let liveOut = Array(live.prefix(Self.discoverMaxPerSection))
+        let upOut = Array(upcoming.prefix(Self.discoverMaxPerSection))
+        cachedDiscover = DiscoverCache(version: discoverVersion, date: Date(), live: liveOut, upcoming: upOut)
+        return (liveOut, upOut)
     }
 
     // MARK: 节目单
@@ -441,7 +454,7 @@ final class RadioStore: ObservableObject {
     }
 
     /// stations / epg 整体变化后清空节目单解析缓存。
-    private func invalidateProgramCache() { programCache.removeAll() }
+    private func invalidateProgramCache() { programCache.removeAll(); discoverVersion += 1 }
 
     /// 惰性拉取单台远程节目单（带 TTL 缓存与并发去重），失败静默不影响列表。
     func ensureRemoteEPG(for station: RadioStation) {
@@ -451,6 +464,7 @@ final class RadioStore: ObservableObject {
             if remotePrograms[key] != cached.programs {
                 remotePrograms[key] = cached.programs
                 programCache.removeValue(forKey: key)
+                discoverVersion += 1
             }
             return
         }
@@ -464,6 +478,7 @@ final class RadioStore: ObservableObject {
                     self.remoteCache[key] = (progs, Date().addingTimeInterval(self.remoteTTL))
                     self.remotePrograms[key] = progs
                     self.programCache.removeValue(forKey: key)
+                    self.discoverVersion += 1
                     self.remoteInflight.remove(key)
                 }
             } catch {
