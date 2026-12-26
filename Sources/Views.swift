@@ -981,18 +981,17 @@ struct RadioTabView: View {
             }
             .padding(.horizontal, 18).padding(.vertical, 11)
             .foregroundStyle(on ? .white : .primary)
-        }
-        .background {
-            if on {
-                Capsule().fill(Color.accentColor)
-            } else {
-                Capsule().fill(.ultraThinMaterial)
+            .background {
+                if on {
+                    Capsule().fill(Color.accentColor)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                }
             }
+            .contentShape(Capsule())
         }
-        .modifier(ChipGlass(on: on))
         .buttonStyle(.plain)
         .focusable(false)
-        .contentShape(Capsule())
     }
 
     private var emptyState: some View {
