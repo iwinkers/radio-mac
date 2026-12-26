@@ -866,8 +866,9 @@ struct RadioTabView: View {
         .onAppear { selectFirstSubscription() }
     }
 
-    /// 进入广播页默认选中第一个订阅源（如「少年先生的电台」）。
+    /// 进入广播页默认选中首个订阅源；仅当当前选中的源已失效（首次进入或被删）时回落首项，不覆盖用户已选。
     private func selectFirstSubscription() {
+        guard !store.subs.contains(where: { $0.id == store.activeFilter }) else { return }
         store.activeFilter = store.subs.first?.id ?? "all"
     }
 
@@ -895,15 +896,15 @@ struct RadioTabView: View {
             }
             .padding(.horizontal, 18).padding(.vertical, 11)
             .foregroundStyle(on ? .white : .primary)
-            .background {
-                if on {
-                    Capsule().fill(Color.accentColor)
-                } else {
-                    Capsule().fill(.ultraThinMaterial)
-                }
-            }
-            .modifier(ChipGlass(on: on))
         }
+        .background {
+            if on {
+                Capsule().fill(Color.accentColor)
+            } else {
+                Capsule().fill(.ultraThinMaterial)
+            }
+        }
+        .modifier(ChipGlass(on: on))
         .buttonStyle(.plain)
         .focusable(false)
         .contentShape(Capsule())
