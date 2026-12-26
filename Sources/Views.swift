@@ -467,7 +467,7 @@ struct DiscoverTabView: View {
 
     var body: some View {
         let live = store.liveNowEntries()
-        let upcoming = store.upcomingEntries()
+        let upcoming = store.upcomingEntries(excluding: Set(live.map { $0.id }))
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
                 freshSection

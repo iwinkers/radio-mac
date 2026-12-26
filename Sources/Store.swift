@@ -410,6 +410,9 @@ final class RadioStore: ObservableObject {
     }
 
     /// 发现页「正在直播」：当前有节目正在播出的电台，按当前节目开播时间由近到远（刚开播在前）。
+    /// 发现页每个分段最多展示的电台数。
+    private static let discoverMaxPerSection = 20
+
     func liveNowEntries() -> [StationEPG] {
         preloadRemoteEPG(for: stations)
         return stations.compactMap { s -> StationEPG? in
@@ -418,17 +421,19 @@ final class RadioStore: ObservableObject {
             return StationEPG(id: s.id, station: s, cur: c.cur, next: c.next)
         }
         .sorted { $0.cur!.start! > $1.cur!.start! }
+        .prefix(Self.discoverMaxPerSection).map { $0 }
     }
 
-    /// 发现页「即将播出」：当前之后还有节目的电台，按下一档开播时间由早到晚（马上开播在前）。
-    func upcomingEntries() -> [StationEPG] {
+    /// 发现页「即将播出」：当前之后还有节目的电台，按下一档开播时间由早到晚（马上开播在前）；排除已在「正在直播」出现的台，避免两段重复。
+    func upcomingEntries(excluding excluded: Set<String> = []) -> [StationEPG] {
         preloadRemoteEPG(for: stations)
         return stations.compactMap { s -> StationEPG? in
             let c = currentNext(for: s)
-            guard c.next?.start != nil else { return nil }
+            guard !excluded.contains(s.id), c.next?.start != nil else { return nil }
             return StationEPG(id: s.id, station: s, cur: c.cur, next: c.next)
         }
         .sorted { $0.next!.start! < $1.next!.start! }
+        .prefix(Self.discoverMaxPerSection).map { $0 }
     }
 
     // MARK: 节目单
