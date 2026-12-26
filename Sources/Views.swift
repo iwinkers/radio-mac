@@ -13,8 +13,8 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .discover: "发现"
         case .radio: "广播"
         case .fav: "收藏"
-        case .library: "资料库"
-        case .search: "搜索"
+        case .library: "订阅源"
+        case .search: "资料库"
         }
     }
 
@@ -533,7 +533,7 @@ struct DiscoverTabView: View {
     }
 }
 
-// MARK: - 搜索页（复刻 COOL Radio 版式）
+// MARK: - 资料库页（原搜索页，复刻 COOL Radio 版式）
 
 enum SearchSegment: String, CaseIterable, Identifiable {
     case type, scene, region
@@ -608,7 +608,7 @@ struct SearchTabView: View {
     }
 
     private var header: some View {
-        Text("搜索")
+        Text("资料库")
             .font(.system(size: 26, weight: .bold))
     }
 
@@ -913,8 +913,8 @@ struct RadioTabView: View {
             Text("还没有订阅电台").font(.title3).fontWeight(.semibold)
             Text("通过电台列表链接订阅，支持 M3U、PLS、XSPF、ASX 或 JSON，\n节目单可使用 XMLTV 或 JSON 格式。")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            // 占位：订阅入口在「资料库」页
-            Text("可在「资料库」页添加或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
+            // 占位：订阅入口在「订阅源」页
+            Text("可在「订阅源」页添加或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(60)
@@ -1048,7 +1048,7 @@ struct FavList: View {
     }
 }
 
-// MARK: - 资料库页（订阅源）
+// MARK: - 订阅源页（原资料库）
 
 struct LibraryTabView: View {
     @EnvironmentObject private var store: RadioStore
