@@ -44,36 +44,19 @@ struct GlassBackground: NSViewRepresentable {
     }
 }
 
-/// 侧边栏背景：底层毛玻璃，上层按透明度叠一层窗口底色；opacity 越高侧栏越实、越不透桌面。
-struct SidebarBackground: NSViewRepresentable {
-    var opacity: CGFloat
-
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView()
-        container.wantsLayer = true
+/// 侧边栏毛玻璃材料层：直接返回 NSVisualEffectView，由 SwiftUI 布局铺满；
+/// 实底叠层（按透明度盖窗口底色）放在 SwiftUI 层用 Color 绘制，避免 representable 内
+/// 普通 NSView 的 layer 背景不被渲染导致滑杆完全失效。
+struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
         let fx = NSVisualEffectView()
         fx.blendingMode = .behindWindow
         fx.state = .active
         fx.autoresizingMask = [.width, .height]
-        fx.frame = container.bounds
-        container.addSubview(fx)
-        let overlay = NSView()
-        overlay.wantsLayer = true
-        overlay.autoresizingMask = [.width, .height]
-        overlay.frame = container.bounds
-        container.addSubview(overlay)
-        apply(fx, overlay, scheme: context.environment.colorScheme)
-        return container
+        return fx
     }
 
-    func updateNSView(_ v: NSView, context: Context) {
-        guard let fx = v.subviews.first as? NSVisualEffectView,
-              let overlay = v.subviews.last else { return }
-        apply(fx, overlay, scheme: context.environment.colorScheme)
-    }
-
-    private func apply(_ fx: NSVisualEffectView, _ overlay: NSView, scheme: ColorScheme) {
-        fx.material = scheme == .dark ? .windowBackground : .underWindowBackground
-        overlay.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(opacity).cgColor
+    func updateNSView(_ fx: NSVisualEffectView, context: Context) {
+        fx.material = context.environment.colorScheme == .dark ? .windowBackground : .underWindowBackground
     }
 }

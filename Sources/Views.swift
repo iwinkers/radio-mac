@@ -131,7 +131,13 @@ struct SidebarView: View {
                 .padding(.bottom, 8)
             sidebarList
         }
-        .background(SidebarBackground(opacity: sidebarOpacity).ignoresSafeArea(.container, edges: .top))
+        .background(
+            ZStack {
+                SidebarMaterial()
+                Color(.windowBackgroundColor).opacity(sidebarOpacity)
+            }
+            .ignoresSafeArea(.container, edges: .top)
+        )
         .onAppear {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 searchFocused = true
@@ -869,15 +875,14 @@ struct RadioTabView: View {
     }
 
     private var chips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(store.subs) { sub in
-                    chip(id: sub.id, label: sub.name,
-                         count: store.stations.filter { $0.subId == sub.id }.count)
-                }
+        HStack(spacing: 14) {
+            ForEach(store.subs) { sub in
+                chip(id: sub.id, label: sub.name,
+                     count: store.stations.filter { $0.subId == sub.id }.count)
             }
-            .padding(.horizontal, 16)
         }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 20)
         .padding(.bottom, 12)
     }
@@ -901,6 +906,7 @@ struct RadioTabView: View {
                 }
             }
             .modifier(ChipGlass(on: on))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .focusable(false)
@@ -952,14 +958,13 @@ struct FavTabView: View {
     }
 
     private var sortChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                ForEach(FavSort.allCases) { sort in
-                    chip(sort)
-                }
+        HStack(spacing: 14) {
+            ForEach(FavSort.allCases) { sort in
+                chip(sort)
             }
-            .padding(.horizontal, 16)
         }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 20)
         .padding(.bottom, 12)
     }
@@ -986,6 +991,7 @@ struct FavTabView: View {
                 }
             }
             .modifier(ChipGlass(on: on))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .focusable(false)
