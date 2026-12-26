@@ -266,6 +266,15 @@ enum ListParser {
         return ProgramItem(start: sd, stop: ed, title: title, startRaw: s, stopRaw: e)
     }
 
+    /// 源站数组时段：[start, stop, title, _, _, desc]
+    static func program(fromArray arr: [Any]) -> ProgramItem {
+        let s = arr.count > 0 ? (arr[0] as? String ?? "") : ""
+        let e = arr.count > 1 ? (arr[1] as? String ?? "") : ""
+        let title = arr.count > 2 ? (arr[2] as? String ?? "") : ""
+        let (sd, ed) = TimeParse.date(startRaw: s, stopRaw: e, base: Date())
+        return ProgramItem(start: sd, stop: ed, title: title, startRaw: s, stopRaw: e)
+    }
+
     private static func parseJSON(_ text: String, subId: String) -> ([RadioStation], String, [String]) {
         guard let data = text.data(using: .utf8),
               let root = try? JSONSerialization.jsonObject(with: data) else { return ([], "", []) }
@@ -340,6 +349,17 @@ enum EPGParser {
         if let arr = root as? [Any] {
             channels = arr.compactMap { $0 as? [String: Any] }
         } else if let d = root as? [String: Any] {
+            // 源站风格：{ "channels": {id: 台名}, "data": { 台名: [[start, stop, title, ...], ...] } }
+            if let dataMap = d["data"] as? [String: Any] {
+                var byName: [String: [ProgramItem]] = [:]
+                for (name, val) in dataMap {
+                    guard let list = val as? [Any] else { continue }
+                    let progs = list.compactMap { ($0 as? [Any]).map { ListParser.program(fromArray: $0) } }
+                    if !progs.isEmpty { byName[normalizeName(name), default: []].append(contentsOf: progs) }
+                }
+                sortAll(&byName)
+                return EPGStore(byId: [:], byName: byName)
+            }
             let resultChannels = (d["result"] as? [String: Any])?["channels"]
             let anyArr = d["channels"] ?? d["stations"] ?? d["epg"] ?? resultChannels
             if let arr = anyArr as? [Any] {

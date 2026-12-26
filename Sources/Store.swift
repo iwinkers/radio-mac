@@ -37,6 +37,13 @@ final class RadioStore: ObservableObject {
         load()
         mergeFromCloud()
         startCloudPolling()
+        Task { [weak self] in await self?.bootstrapEpgIfEmpty() }
+    }
+
+    /// 启动兜底：旧快照没有任何节目单（byId/byName 均空）时，后台刷新一次订阅以拉取 EPG。
+    func bootstrapEpgIfEmpty() async {
+        guard epg.byName.isEmpty, epg.byId.isEmpty, !subs.isEmpty, !isBusy else { return }
+        await refreshAll()
     }
 
     // MARK: 持久化
