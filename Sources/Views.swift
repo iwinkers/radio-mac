@@ -553,8 +553,8 @@ struct StationCard: View {
 
     var body: some View {
         Button(action: { player.play(station) }) {
-            VStack(spacing: 10) {
-                LogoView(url: station.logo, size: 116, showsBackground: false)
+            VStack(spacing: 8) {
+                LogoView(url: station.logo, size: 100, showsBackground: false)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(station.name)
                         .font(.system(size: 15, weight: .semibold))
@@ -570,8 +570,8 @@ struct StationCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(12)
-            .frame(width: 150, height: 216, alignment: .topLeading)
+            .padding(11)
+            .frame(width: 150, height: 188, alignment: .topLeading)
             .background(Color(.controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
