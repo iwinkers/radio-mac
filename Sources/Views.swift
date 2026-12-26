@@ -885,8 +885,7 @@ struct PlayerBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(.ultraThinMaterial)
-        .clipShape(Capsule())
+        .modifier(GlassCapsule())
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
