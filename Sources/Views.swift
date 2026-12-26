@@ -64,7 +64,7 @@ struct RootView: View {
             SidebarView(selection: $selected, search: $search)
                 .navigationSplitViewColumnWidth(246)
         } detail: {
-            VStack(spacing: 0) {
+            ZStack(alignment: .bottom) {
                 detailView
                 if player.current != nil {
                     PlayerBar()
@@ -188,12 +188,15 @@ struct SidebarView: View {
 
 struct GlassCapsule: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    /// 启用更清透的玻璃（.clear），用于底部悬浮播放栏；搜索框等保留标准 regular。
+    var clear: Bool = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
+            let glass = (clear ? Glass.clear : Glass.regular).interactive()
             content
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(glass, in: .capsule)
                 .overlay(
                     Capsule().strokeBorder(
                         colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.07),
@@ -406,7 +409,7 @@ struct StationListView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
         .contentMargins(.top, 14, for: .scrollContent)
@@ -455,7 +458,7 @@ struct DiscoverTabView: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 0)
-            .padding(.bottom, 28)
+            .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
         .contentMargins(.top, 20, for: .scrollContent)
@@ -758,6 +761,7 @@ struct FavList: View {
         .listStyle(.plain)
         .ignoresSafeArea(.container, edges: .top)
         .contentMargins(.top, 14, for: .scrollContent)
+        .contentMargins(.bottom, 108, for: .scrollContent)
         .scrollContentBackground(.hidden)
     }
 
@@ -801,7 +805,9 @@ struct LibraryTabView: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 subscriptionSection
             }
-            .padding(16)
+            .padding(.top, 16)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
         .contentMargins(.top, 14, for: .scrollContent)
@@ -906,7 +912,7 @@ struct PlayerBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .modifier(GlassCapsule())
+        .modifier(GlassCapsule(clear: true))
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
