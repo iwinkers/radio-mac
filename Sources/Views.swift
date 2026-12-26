@@ -483,7 +483,7 @@ struct DiscoverTabView: View {
     private var freshSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "新鲜上线", showsChevron: true)
-            ScrollView(.horizontal, showsIndicators: false) {
+            HorizontalCarousel {
                 HStack(spacing: 16) {
                     ForEach(store.latestStations(12)) { station in
                         StationCard(station: station, playing: player.current?.id == station.id)
@@ -492,13 +492,14 @@ struct DiscoverTabView: View {
                 }
                 .padding(.horizontal, 2)
             }
+            .frame(height: 188)
         }
     }
 
     private var liveSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "正在直播", showsChevron: true)
-            ScrollView(.horizontal, showsIndicators: false) {
+            HorizontalCarousel {
                 HStack(spacing: 16) {
                     ForEach(store.liveNowStations()) { station in
                         let prog = store.currentNext(for: station)
@@ -509,13 +510,14 @@ struct DiscoverTabView: View {
                 }
                 .padding(.horizontal, 2)
             }
+            .frame(height: 188)
         }
     }
 
     private var upcomingSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "即将播出", showsChevron: true)
-            ScrollView(.horizontal, showsIndicators: false) {
+            HorizontalCarousel {
                 HStack(spacing: 16) {
                     ForEach(store.upcomingStations()) { station in
                         let prog = store.currentNext(for: station)
@@ -526,6 +528,7 @@ struct DiscoverTabView: View {
                 }
                 .padding(.horizontal, 2)
             }
+            .frame(height: 188)
         }
     }
 }
@@ -827,32 +830,37 @@ struct StationCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            LogoView(url: station.logo, size: 100, showsBackground: false)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(station.name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(2)
-                    .lineSpacing(2)
-                    .foregroundStyle(playing ? Color.accentColor : .primary)
-                if let shownSubtitle {
-                    Text(shownSubtitle)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+        Button {
+            player.play(station)
+        } label: {
+            VStack(spacing: 8) {
+                LogoView(url: station.logo, size: 100, showsBackground: false)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(station.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(2)
+                        .lineSpacing(2)
+                        .foregroundStyle(playing ? Color.accentColor : .primary)
+                    if let shownSubtitle {
+                        Text(shownSubtitle)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(11)
+            .frame(width: 150, height: 188, alignment: .topLeading)
+            .background(Color(.controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(.quaternary, lineWidth: 0.8)
+            }
         }
-        .padding(11)
-        .frame(width: 150, height: 188, alignment: .topLeading)
-        .background(Color(.controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(.quaternary, lineWidth: 0.8)
-        }
-        .onTapGesture { player.play(station) }
+        .buttonStyle(.plain)
+        .focusable(false)
     }
 }
 
