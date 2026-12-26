@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.12.35"
+    private let appVersion = "1.12.36"
 
     private static let frameKey = "mainWindowFrame"
 

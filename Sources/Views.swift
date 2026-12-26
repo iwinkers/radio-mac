@@ -453,6 +453,8 @@ struct DiscoverTabView: View {
             .padding(.top, 0)
             .padding(.bottom, 28)
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 14, for: .scrollContent)
         .navigationTitle("")
     }
 
