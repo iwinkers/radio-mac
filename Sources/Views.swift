@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // MARK: - 侧边栏导航
 
 enum SidebarTab: String, CaseIterable, Identifiable {
-    case discover, radio, fav, library
+    case discover, radio, fav, library, search
     var id: String { rawValue }
 
     var title: String {
@@ -14,6 +14,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .radio: "广播"
         case .fav: "收藏"
         case .library: "资料库"
+        case .search: "搜索"
         }
     }
 
@@ -23,6 +24,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .radio: "dot.radiowaves.left.and.right"
         case .fav: "star.fill"
         case .library: "list.star"
+        case .search: "magnifyingglass"
         }
     }
 }
@@ -51,6 +53,7 @@ struct RootView: View {
         case .radio: return store.filteredStations()
         case .fav: return store.favStations
         case .library: return []
+        case .search: return []
         }
     }
 
@@ -104,6 +107,7 @@ struct RootView: View {
             case .radio: RadioTabView()
             case .fav: FavTabView()
             case .library: LibraryTabView(onImport: { showImport = true }, onAdd: { showAdd = true })
+            case .search: SearchTabView()
             }
         }
     }
@@ -152,7 +156,7 @@ struct SidebarView: View {
 
     private func count(for tab: SidebarTab) -> Int {
         switch tab {
-        case .discover, .radio, .library: return 0
+        case .discover, .radio, .library, .search: return 0
         case .fav: return store.favs.count
         }
     }
@@ -512,6 +516,267 @@ struct DiscoverTabView: View {
                 }
                 .padding(.horizontal, 2)
             }
+        }
+    }
+}
+
+// MARK: - 搜索页（复刻 COOL Radio 版式）
+
+enum SearchSegment: String, CaseIterable, Identifiable {
+    case type, scene, region
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .type: "类型"
+        case .scene: "场景"
+        case .region: "地区"
+        }
+    }
+}
+
+struct SearchCategory: Identifiable {
+    let key: String
+    let title: String
+    let stations: [RadioStation]
+    var id: String { key }
+}
+
+struct SearchTabView: View {
+    @EnvironmentObject private var store: RadioStore
+    @State private var query = ""
+    @State private var segment: SearchSegment = .type
+    @State private var selected: SearchCategory?
+
+    private var trimmed: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var baseStations: [RadioStation] {
+        guard !trimmed.isEmpty else { return store.stations }
+        return store.stations(matching: trimmed)
+    }
+
+    private var categories: [SearchCategory] {
+        var order: [String] = []
+        var map: [String: [RadioStation]] = [:]
+        for s in baseStations {
+            let raw: String
+            switch segment {
+            case .type:
+                raw = s.codec.trimmingCharacters(in: .whitespaces).isEmpty ? "其它" : s.codec.uppercased()
+            case .scene:
+                raw = s.group.isEmpty ? "其它" : s.group
+            case .region:
+                raw = s.tags.isEmpty ? "其它" : s.tags
+            }
+            if map[raw] == nil { order.append(raw) }
+            map[raw, default: []].append(s)
+        }
+        return order.map { SearchCategory(key: "\(segment.rawValue):\($0)", title: $0, stations: map[$0] ?? []) }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                header
+                searchField
+                segmentedBar
+                grid
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 6)
+            .padding(.bottom, 108)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .scrollContentBackground(.hidden)
+        .navigationTitle("")
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Text("搜索")
+                .font(.system(size: 26, weight: .bold))
+            Spacer()
+            Button {
+                // 预留：设置入口
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .help("设置")
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("电台、分类或标签", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 15))
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.quaternary, lineWidth: 0.8))
+    }
+
+    private var segmentedBar: some View {
+        HStack(spacing: 4) {
+            ForEach(SearchSegment.allCases) { seg in
+                let on = segment == seg
+                Button { segment = seg } label: {
+                    Text(seg.title)
+                        .font(.system(size: 14.5, weight: on ? .semibold : .regular))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .foregroundStyle(on ? .white : .primary)
+                        .background {
+                            if on { Capsule().fill(Color.accentColor) }
+                        }
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+            }
+        }
+        .padding(4)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var grid: some View {
+        let columns = [GridItem(.flexible(), spacing: 16),
+                       GridItem(.flexible(), spacing: 16),
+                       GridItem(.flexible(), spacing: 16),
+                       GridItem(.flexible(), spacing: 16),
+                       GridItem(.flexible(), spacing: 16),
+                       GridItem(.flexible(), spacing: 16)]
+        return LazyVGrid(columns: columns, spacing: 16) {
+            ForEach(categories) { cat in
+                SearchCategoryCard(category: cat) {
+                    selected = cat
+                }
+            }
+        }
+        .overlay {
+            if categories.isEmpty {
+                ContentUnavailableView {
+                    Label("没有匹配的分类", systemImage: "magnifyingglass")
+                } description: {
+                    Text("换个关键词再试试。")
+                }
+            }
+        }
+        // 点进分类后在本页替换为列表
+        .sheet(item: $selected) { cat in
+            SearchCategoryDetail(category: cat)
+        }
+    }
+}
+
+private struct SearchCategoryCard: View {
+    let category: SearchCategory
+    let onTap: () -> Void
+
+    private static let palette: [Color] = [
+        Color(red: 0.86, green: 0.43, blue: 0.45),
+        Color(red: 0.87, green: 0.62, blue: 0.27),
+        Color(red: 0.62, green: 0.52, blue: 0.78),
+        Color(red: 0.45, green: 0.60, blue: 0.85),
+        Color(red: 0.55, green: 0.74, blue: 0.50),
+        Color(red: 0.85, green: 0.55, blue: 0.62),
+        Color(red: 0.55, green: 0.74, blue: 0.80),
+        Color(red: 0.76, green: 0.68, blue: 0.45),
+        Color(red: 0.72, green: 0.55, blue: 0.72),
+        Color(red: 0.56, green: 0.70, blue: 0.86),
+    ]
+
+    private var fill: Color {
+        let sum = category.key.unicodeScalars.reduce(0) { $0 + Int($1.value) }
+        return Self.palette[abs(sum) % Self.palette.count]
+    }
+
+    private var coverLogo: String? {
+        category.stations.first { !$0.logo.isEmpty }?.logo
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack(alignment: .bottomTrailing) {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(fill)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(category.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(category.stations.count) 个台")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.82))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(13)
+                if let coverLogo {
+                    LogoView(url: coverLogo, size: 52, showsBackground: true)
+                        .rotationEffect(.degrees(-14))
+                        .offset(x: 10, y: 12)
+                        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                }
+            }
+            .aspectRatio(1.55, contentMode: .fit)
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+    }
+}
+
+private struct SearchCategoryDetail: View {
+    @Environment(\.dismiss) private var dismiss
+    let category: SearchCategory
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    Text(category.title)
+                        .font(.system(size: 18, weight: .bold))
+                    Spacer()
+                    Text("\(category.stations.count) 个台")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        StationRows(items: category.stations)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 108)
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("")
         }
     }
 }
