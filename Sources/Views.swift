@@ -458,7 +458,7 @@ struct DiscoverTabView: View {
             .padding(.bottom, 28)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 14, for: .scrollContent)
+        .contentMargins(.top, 20, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .navigationTitle("")
     }
@@ -1015,13 +1015,16 @@ struct LogoView: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 12)
-            .fill(showsBackground ? Color.secondary.opacity(0.15) : Color.clear)
+            .fill(showsBackground ? Color.white : Color.clear)
             .frame(width: size, height: size)
             .overlay {
                 if let image {
+                    // 完整适配居中：横版/竖版台标都不裁切，留白均匀
                     Image(nsImage: image)
                         .resizable()
-                        .scaledToFill()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .padding(size * 0.10)
                 } else {
                     placeholder
                 }
