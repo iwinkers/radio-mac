@@ -474,13 +474,16 @@ struct DiscoverTabView: View {
     private var liveSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "正在直播")
-            let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
-            LazyVGrid(columns: columns, spacing: 16) {
-                ForEach(store.liveNowStations()) { station in
-                    let prog = store.currentNext(for: station)
-                    StationCard(station: station, playing: player.current?.id == station.id,
-                                subtitle: prog.cur?.title)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(store.liveNowStations()) { station in
+                        let prog = store.currentNext(for: station)
+                        StationCard(station: station, playing: player.current?.id == station.id,
+                                    subtitle: prog.cur?.title)
+                            .frame(width: 150)
+                    }
                 }
+                .padding(.horizontal, 2)
             }
         }
     }
@@ -488,13 +491,16 @@ struct DiscoverTabView: View {
     private var upcomingSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "即将播出")
-            let columns = [GridItem(.adaptive(minimum: 150), spacing: 16)]
-            LazyVGrid(columns: columns, spacing: 16) {
-                ForEach(store.upcomingStations()) { station in
-                    let prog = store.currentNext(for: station)
-                    StationCard(station: station, playing: player.current?.id == station.id,
-                                subtitle: prog.next?.title)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 16) {
+                    ForEach(store.upcomingStations()) { station in
+                        let prog = store.currentNext(for: station)
+                        StationCard(station: station, playing: player.current?.id == station.id,
+                                    subtitle: prog.next?.title)
+                            .frame(width: 150)
+                    }
                 }
+                .padding(.horizontal, 2)
             }
         }
     }
