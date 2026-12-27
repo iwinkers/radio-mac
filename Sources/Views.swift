@@ -1136,6 +1136,7 @@ private struct FavRow: View {
 struct NoiseTabView: View {
     @EnvironmentObject private var noise: NoiseEngine
     @EnvironmentObject private var player: PlayerManager
+    @EnvironmentObject private var sleep: SleepTimer
 
     var body: some View {
         ScrollView {
@@ -1162,6 +1163,43 @@ struct NoiseTabView: View {
                     .modifier(GlassCapsule())
                     .padding(.horizontal, 16)
                 }
+                HStack(spacing: 10) {
+                    Image(systemName: "clock.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.secondary)
+                    if sleep.isActive {
+                        Text("剩余 \(sleep.remainingText)")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            sleep.cancel()
+                        } label: {
+                            Image(systemName: "xmark.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                    } else {
+                        Text("睡眠定时")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        HStack(spacing: 8) {
+                            ForEach(SleepTimer.presets, id: \.self) { min in
+                                Button {
+                                    sleep.start(minutes: min)
+                                } label: {
+                                    Text("\(min)′")
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .modifier(GlassCapsule())
+                .padding(.horizontal, 16)
                 ForEach(NoiseType.allCases) { type in
                     NoiseRow(type: type,
                              playing: noise.active == type,
@@ -1279,6 +1317,7 @@ struct LibraryTabView: View {
 struct PlayerBar: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
+    @EnvironmentObject private var sleep: SleepTimer
 
     private var epgLine: String {
         guard let s = player.current else { return "" }
@@ -1300,6 +1339,12 @@ struct PlayerBar: View {
                 Text(epgLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if sleep.isActive {
+                Label(sleep.remainingText, systemImage: "clock.fill")
+                    .monospacedDigit()
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
             Button {
                 if let s = player.current { store.toggleFav(s) }
             } label: {

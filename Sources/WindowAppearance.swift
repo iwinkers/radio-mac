@@ -28,6 +28,7 @@ enum WindowAppearance {
 
 /// 设置页：窗口背景、侧栏透明度、订阅源导入/添加
 struct SettingsView: View {
+    @EnvironmentObject private var sleep: SleepTimer
     @AppStorage(WindowAppearance.key) private var opaqueBackground = false
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
     @State private var showAdd = false
@@ -69,6 +70,42 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 40, alignment: .trailing)
                 }
+            }
+            Section {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("睡眠定时")
+                        Text("到点自动停止电台和白噪音，适合睡前听。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    if sleep.isActive {
+                        Label(sleep.remainingText, systemImage: "clock.fill")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Button {
+                            sleep.cancel()
+                        } label: {
+                            Label("取消定时", systemImage: "xmark.circle")
+                        }
+                        .buttonStyle(.borderless)
+                    } else {
+                        HStack(spacing: 8) {
+                            ForEach(SleepTimer.presets, id: \.self) { min in
+                                Button {
+                                    sleep.start(minutes: min)
+                                } label: {
+                                    Text("\(min) 分钟")
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("睡眠定时")
             }
             Section {
                 HStack(alignment: .center, spacing: 12) {
@@ -118,7 +155,11 @@ final class SettingsWindowController: NSObject {
             w.makeKeyAndOrderFront(nil)
             return
         }
-        let host = NSHostingController(rootView: SettingsView().environmentObject(RadioStore.shared))
+        let host = NSHostingController(rootView: SettingsView()
+            .environmentObject(RadioStore.shared)
+            .environmentObject(PlayerManager.shared)
+            .environmentObject(NoiseEngine.shared)
+            .environmentObject(SleepTimer.shared))
         let w = NSWindow(contentViewController: host)
         w.title = "设置"
         w.styleMask = [.titled, .closable]

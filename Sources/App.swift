@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.13.34"
+    private let appVersion = "1.13.35"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         saveMainWindowFrame()
         NoiseEngine.shared.stop()
+        SleepTimer.shared.cancel()
     }
 
     private func saveMainWindowFrame() {
@@ -74,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .environmentObject(store)
             .environmentObject(player)
             .environmentObject(NoiseEngine.shared)
+            .environmentObject(SleepTimer.shared)
             .frame(minWidth: 720, minHeight: 520)
         let host = NSHostingController(rootView: root)
         let window = NSWindow(contentViewController: host)
