@@ -142,16 +142,24 @@ final class RadioStore: ObservableObject {
         }.value
     }
 
-    /// 精简 Widget 快照：只保留组件会引用的电台（当前台、最近收听、收藏），节目单库与远程单保留。
+    /// 精简 Widget 快照：只保留组件会引用的电台（当前台、最近收听、收藏）；
+    /// 节目单库与远程单也按这些台裁剪，避免全量 EPG 塞进只含少量台的组件快照。
     private func makeWidgetSnapshot() -> RadioSnapshot {
         let pb = PlaybackStore.load()
         var ids = Set(favs)
         if let c = pb.currentId { ids.insert(c) }
         if let rec = pb.recentIds { ids.formUnion(rec) }
         let kept = stations.filter { ids.contains($0.id) }
+        let keptIds = Set(kept.map(\.id))
+        let keepTvgIds = Set(kept.compactMap { $0.tvgId.isEmpty ? nil : $0.tvgId })
+        let keepNames = Set(kept.map { EPGParser.normalizeName($0.name) })
+        let slimEpg = EPGStore(
+            byId: epg.byId.filter { keepTvgIds.contains($0.key) },
+            byName: epg.byName.filter { keepNames.contains($0.key) })
+        let slimRemote = remotePrograms.filter { keptIds.contains($0.key) }
         return RadioSnapshot(subs: [], stations: kept, favs: Array(favs),
                              favOrder: favOrder, freshIds: nil,
-                             epg: epg, remotePrograms: remotePrograms)
+                             epg: slimEpg, remotePrograms: slimRemote)
     }
 
     /// 重建预编译搜索字段；stations 整体替换后调用。
