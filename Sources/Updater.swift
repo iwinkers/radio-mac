@@ -3,9 +3,11 @@ import Foundation
 import SwiftUI
 import os
 
-// MARK: - 更新检查（GitHub Release）
+// MARK: - 更新检查（GitHub Release · 应用内下载安装）
 
 /// 负责拉取 GitHub Latest Release、比对版本，并在有新版时提示用户。
+/// 点「下载并安装」后全程在 App 内完成：下载 dmg → 挂载 → 自检版本 →
+/// 后台脚本覆盖安装并自动重启；下载/安装失败时回退到 Release 网页。
 /// “自动更新”开关持久化在 UserDefaults；开启后启动时静默检查一次。
 @MainActor
 final class Updater {
@@ -28,20 +30,24 @@ final class Updater {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
+    // 进度面板（下载/安装过程中的非阻塞状态提示）
+    private var panel: NSPanel?
+    private var statusLabel: NSTextField?
+    private var spinner: NSProgressIndicator?
+
     /// 检查更新。interactive 为 true 时无论结果都弹窗反馈；false 时仅在有新版时提示，失败静默。
     func checkForUpdates(interactive: Bool) {
         Task {
             do {
-                guard let latest = try await fetchLatest(), !latest.isEmpty else {
+                guard let info = try await fetchRelease() else {
                     throw UpdateError.parse
                 }
-                let cmp = compareVersion(latest, currentVersion)
-                log.info("更新检查 current=\(self.currentVersion, privacy: .public) latest=\(latest, privacy: .public) cmp=\(cmp)")
-                let releaseURL = "https://github.com/\(Self.repo)/releases/tag/\(latest)"
+                let cmp = compareVersion(info.tag, currentVersion)
+                log.info("更新检查 current=\(self.currentVersion, privacy: .public) latest=\(info.tag, privacy: .public) cmp=\(cmp)")
                 if cmp > 0 {
-                    showUpdateAlert(latest: latest, url: releaseURL)
+                    showUpdateAlert(info: info)
                 } else if interactive {
-                    showAlreadyLatest(latest: latest)
+                    showAlreadyLatest(latest: info.tag)
                 }
             } catch {
                 log.error("更新检查失败：\(error.localizedDescription, privacy: .public)")
@@ -50,18 +56,33 @@ final class Updater {
         }
     }
 
-    /// 双端点容错：先 API（JSON），失败回退 Releases 网页（HTML）。任一可用即返回版本号。
-    private func fetchLatest() async throws -> String? {
-        if let tag = try? await fetchTag(from: Self.apiURL, parser: Self.parseAPITag) {
-            return tag
+    // MARK: - 拉取 Release 信息
+
+    private func fetchRelease() async throws -> ReleaseInfo? {
+        // 优先 API：JSON，直接拿到 dmg 资产直链。
+        if let data = try? await data(from: Self.apiURL),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let tag = obj["tag_name"] as? String {
+            let notes = obj["body"] as? String ?? ""
+            var dmg: URL?
+            if let assets = obj["assets"] as? [[String: Any]] {
+                let asset = assets.first { ($0["name"] as? String)?.hasSuffix(".dmg") == true }
+                if let url = asset?["browser_download_url"] as? String {
+                    dmg = URL(string: url)
+                }
+            }
+            if dmg == nil { dmg = fallbackDMG(tag: tag) }
+            return ReleaseInfo(tag: tag, dmgURL: dmg, notes: notes)
         }
-        if let tag = try? await fetchTag(from: Self.latestPage, parser: Self.parseTag(from:)) {
-            return tag
+        // 回退 Releases 网页：只能解析出标签号，dmg 直链按固定命名规则构造。
+        if let data = try? await data(from: Self.latestPage),
+           let tag = Self.parseTag(from: data) {
+            return ReleaseInfo(tag: tag, dmgURL: fallbackDMG(tag: tag), notes: "")
         }
         throw UpdateError.network
     }
 
-    private func fetchTag(from url: URL, parser: (Data) -> String?) async throws -> String? {
+    private func data(from url: URL) async throws -> Data {
         var req = RadioHTTP.request(for: url)
         // 更新检查强制忽略本地缓存，避免复用旧的 latest 响应导致误判为最新。
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -70,14 +91,13 @@ final class Updater {
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             throw UpdateError.network
         }
-        return parser(data)
+        return data
     }
 
-    /// 解析 API JSON 的 tag_name。
-    private static func parseAPITag(from data: Data) -> String? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = obj["tag_name"] as? String else { return nil }
-        return tag
+    /// 按固定命名规则 `Radio-<shortVersion>.dmg` 构造下载直链。
+    private func fallbackDMG(tag: String) -> URL? {
+        let short = tag.lowercased().hasPrefix("v") ? String(tag.dropFirst()) : tag
+        return URL(string: "https://github.com/\(Self.repo)/releases/download/\(tag)/Radio-\(short).dmg")
     }
 
     /// 从 latest 页 HTML 解析发行标签（vX.Y.Z），优先 og:title / <title>，兜底全页首个版本号。
@@ -95,6 +115,125 @@ final class Updater {
             return String(html[range])
         }
         return nil
+    }
+
+    // MARK: - 应用内安装
+
+    private func startInstall(info: ReleaseInfo) {
+        Task {
+            do {
+                guard let dmgURL = info.dmgURL else { throw UpdateError.dmgNotFound }
+                showPanel("正在下载更新包…")
+                let dmgPath = try await downloadDMG(url: dmgURL, tag: info.tag)
+                showPanel("正在校验安装包…")
+                let stagedApp = try await prepareStagedApp(dmgPath: dmgPath, expectedTag: info.tag)
+                showPanel("正在安装，完成后将自动重启…")
+                try await installAndRelaunch(stagedApp: stagedApp)
+                // 后台脚本已接管覆盖安装；延迟片刻后退出主进程，交由脚本拉起新包。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    NSApp.terminate(nil)
+                }
+            } catch {
+                closePanel()
+                log.error("应用内更新失败：\(error.localizedDescription, privacy: .public)")
+                showInstallFailure(info: info, error: error)
+            }
+        }
+    }
+
+    private func downloadDMG(url: URL, tag: String) async throws -> String {
+        var req = RadioHTTP.request(for: url)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            throw UpdateError.network
+        }
+        let fm = FileManager.default
+        let dest = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("radio-update-\(tag).dmg")
+        try? fm.removeItem(at: dest)
+        try data.write(to: dest)
+        return dest.path
+    }
+
+    /// 挂载 dmg → 定位卷内 .app → 自检版本与目标标签一致 → 拷贝到临时暂存目录。
+    private func prepareStagedApp(dmgPath: String, expectedTag: String) async throws -> URL {
+        let out = try runProcess("/usr/bin/hdiutil",
+                                 ["attach", "-nobrowse", "-readonly", "-plist", dmgPath])
+        let plist = try PropertyListSerialization.propertyList(from: out, options: [], format: nil)
+        let entities = (plist as? [String: Any])?["system-entities"] as? [[String: Any]] ?? []
+        guard let mount = entities.compactMap({ $0["mount-point"] as? String }).first else {
+            throw UpdateError.install
+        }
+        defer { detach(mount) }
+
+        let fm = FileManager.default
+        let mountURL = URL(fileURLWithPath: mount)
+        let entries = try fm.contentsOfDirectory(atPath: mount)
+        guard let appName = entries.first(where: { $0.hasSuffix(".app") }) else {
+            throw UpdateError.install
+        }
+        let sourceApp = mountURL.appendingPathComponent(appName)
+
+        // 自检：包内版本必须与目标标签一致，避免装错包。
+        guard let bundle = Bundle(url: sourceApp),
+              let ver = bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
+              compareVersion(expectedTag, ver) == 0 else {
+            throw UpdateError.install
+        }
+
+        let stagingRoot = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("radio-update-staging")
+        try? fm.removeItem(at: stagingRoot)
+        let stagingApp = stagingRoot.appendingPathComponent("Radio.app")
+        try fm.createDirectory(at: stagingApp.deletingLastPathComponent(),
+                               withIntermediateDirectories: true)
+        try fm.copyItem(at: sourceApp, to: stagingApp)
+        return stagingApp
+    }
+
+    /// 写后台覆盖安装脚本并启动；脚本在主进程退出后替换当前运行的 .app 并重新打开。
+    private func installAndRelaunch(stagedApp: URL) async throws {
+        let dest = Bundle.main.bundlePath
+        let script = """
+        #!/bin/sh
+        exec >> /tmp/radio-update.log 2>&1
+        sleep 1.6
+        for pid in $(pgrep -x Radio); do kill "$pid" 2>/dev/null; done
+        sleep 0.6
+        rm -rf "\(dest)"
+        /usr/bin/ditto "\(stagedApp.path)" "\(dest)"
+        /usr/bin/xattr -dr com.apple.quarantine "\(dest)" 2>/dev/null
+        /usr/bin/open "\(dest)"
+        """
+        let scriptURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("radio-update.sh")
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                              ofItemAtPath: scriptURL.path)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = [scriptURL.path]
+        try proc.run()
+    }
+
+    private func detach(_ mount: String) {
+        _ = try? runProcess("/usr/bin/hdiutil", ["detach", mount])
+    }
+
+    @discardableResult
+    private func runProcess(_ launchPath: String, _ args: [String]) throws -> Data {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: launchPath)
+        p.arguments = args
+        let out = Pipe()
+        let err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        try p.run()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { throw UpdateError.install }
+        return out.fileHandleForReading.readDataToEndOfFile()
     }
 
     // MARK: - 版本比较
@@ -119,15 +258,35 @@ final class Updater {
 
     // MARK: - 弹窗
 
-    private func showUpdateAlert(latest: String, url: String) {
+    private func releasePageURL(tag: String) -> URL? {
+        URL(string: "https://github.com/\(Self.repo)/releases/tag/\(tag)")
+    }
+
+    private func showUpdateAlert(info: ReleaseInfo) {
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "发现新版本 \(latest)"
-        alert.informativeText = "前往下载页面获取最新安装包。"
-        alert.addButton(withTitle: "查看下载")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = "发现新版本 \(info.tag)"
+        alert.informativeText = "将在应用内下载并安装，完成后自动重启。"
+        alert.addButton(withTitle: "下载并安装")
+        alert.addButton(withTitle: "打开网页")
+        alert.addButton(withTitle: "稍后")
         let resp = alert.runModal()
-        if resp == .alertFirstButtonReturn, let link = URL(string: url) {
+        if resp == .alertFirstButtonReturn {
+            startInstall(info: info)
+        } else if resp == .alertSecondButtonReturn, let link = releasePageURL(tag: info.tag) {
+            NSWorkspace.shared.open(link)
+        }
+    }
+
+    private func showInstallFailure(info: ReleaseInfo, error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "更新安装失败"
+        alert.informativeText = "可前往下载页面手动获取最新安装包。"
+        alert.addButton(withTitle: "打开网页")
+        alert.addButton(withTitle: "好")
+        let resp = alert.runModal()
+        if resp == .alertFirstButtonReturn, let link = releasePageURL(tag: info.tag) {
             NSWorkspace.shared.open(link)
         }
     }
@@ -158,10 +317,63 @@ final class Updater {
         alert.addButton(withTitle: "好")
         alert.runModal()
     }
+
+    // MARK: - 进度面板
+
+    private func showPanel(_ text: String) {
+        if panel == nil {
+            let p = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 110),
+                styleMask: [.titled, .closable, .utilityWindow],
+                backing: .buffered, defer: false)
+            p.title = "更新"
+            p.isReleasedWhenClosed = false
+            p.level = .floating
+
+            let label = NSTextField(labelWithString: text)
+            label.font = .systemFont(ofSize: 13)
+            label.alignment = .center
+            label.lineBreakMode = .byTruncatingTail
+
+            let sp = NSProgressIndicator()
+            sp.style = .spinning
+            sp.controlSize = .small
+            sp.startAnimation(nil)
+
+            let stack = NSStackView(views: [label, sp])
+            stack.orientation = .vertical
+            stack.alignment = .centerX
+            stack.spacing = 12
+            stack.autoresizingMask = [.width, .height]
+            p.contentView = stack
+            p.center()
+            panel = p
+            statusLabel = label
+            spinner = sp
+        }
+        statusLabel?.stringValue = text
+        panel?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func closePanel() {
+        panel?.close()
+        panel = nil
+        statusLabel = nil
+        spinner = nil
+    }
+}
+
+private struct ReleaseInfo {
+    let tag: String
+    let dmgURL: URL?
+    let notes: String
 }
 
 private enum UpdateError: Error {
     case network
     case rateLimited
     case parse
+    case dmgNotFound
+    case install
 }
