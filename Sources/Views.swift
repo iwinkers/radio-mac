@@ -886,10 +886,9 @@ struct StationGridCard: View {
     }
 }
 
-/// 广播页分组宫格画廊：按所选维度分组，每组标题 + 自适应网格卡片。
+/// 广播页分组宫格画廊：按地区分组，每组标题 + 自适应网格卡片。
 struct StationGridView: View {
     let stations: [RadioStation]
-    var dimension: RadioDimension = .region
     var granularity: RegionGranularity = .province
 
     @EnvironmentObject private var store: RadioStore
@@ -900,7 +899,7 @@ struct StationGridView: View {
     }
 
     private var groups: [(name: String, items: [RadioStation])] {
-        store.grouped(stations, dimension: dimension, granularity: granularity)
+        store.grouped(stations, granularity: granularity)
     }
 
     var body: some View {
@@ -932,13 +931,9 @@ struct RadioTabView: View {
     /// 本地持有当前选中订阅源，避免分段控件直接回写 EnvironmentObject 引发的重算抖动；
     /// 选择变化后同步回 store，外部 activeFilter 变化时再回灌。
     @State private var selected: String = ""
-    /// 广播页浏览维度：地区 / 类型；地区粒度：国家 / 省份。
-    @State private var dimension: RadioDimension = .region
+    /// 广播页地区粒度：国家 / 省份。
     @State private var granularity: RegionGranularity = .province
 
-    private var dimensionBinding: Binding<String> {
-        Binding(get: { dimension.rawValue }, set: { dimension = RadioDimension(rawValue: $0) ?? .region })
-    }
     private var granularityBinding: Binding<String> {
         Binding(get: { granularity.rawValue }, set: { granularity = RegionGranularity(rawValue: $0) ?? .province })
     }
@@ -956,7 +951,7 @@ struct RadioTabView: View {
                     Text("没有匹配的电台").foregroundStyle(.secondary)
                     Spacer()
                 } else {
-                    StationGridView(stations: list, dimension: dimension, granularity: granularity)
+                    StationGridView(stations: list, granularity: granularity)
                 }
             }
             .padding(.bottom, 108)
@@ -1005,19 +1000,13 @@ struct RadioTabView: View {
         }
     }
 
-    /// 浏览维度切换：地区 / 类型；地区维度下再提供 国家 / 省份 粒度切换。
+    /// 地区粒度切换：国家 / 省份。
     private var groupingBar: some View {
         HStack(spacing: 12) {
             PillSegmentedControl(
-                selection: dimensionBinding,
-                items: RadioDimension.allCases.map { (id: $0.rawValue, title: $0.title) }
+                selection: granularityBinding,
+                items: RegionGranularity.allCases.map { (id: $0.rawValue, title: $0.title) }
             )
-            if dimension == .region {
-                PillSegmentedControl(
-                    selection: granularityBinding,
-                    items: RegionGranularity.allCases.map { (id: $0.rawValue, title: $0.title) }
-                )
-            }
         }
         .frame(maxWidth: .infinity, alignment: .center)
         .padding(.horizontal, 16)

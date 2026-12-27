@@ -66,13 +66,6 @@ struct RadioStation: Codable, Identifiable, Equatable, Sendable {
 
 // MARK: - 广播页分组维度
 
-/// 广播页浏览分组维度：地区 / 类型。
-enum RadioDimension: String, CaseIterable, Identifiable {
-    case region, genre
-    var id: String { rawValue }
-    var title: String { self == .region ? "地区" : "类型" }
-}
-
 /// 地区分组粒度：国家大区（tags）/ 省份国家（group）。
 enum RegionGranularity: String, CaseIterable, Identifiable {
     case country, province

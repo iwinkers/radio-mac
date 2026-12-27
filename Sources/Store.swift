@@ -498,19 +498,13 @@ final class RadioStore: ObservableObject {
         return order.map { ($0, map[$0] ?? []) }
     }
 
-    /// 广播页按维度分组：地区可再分国家/省份粒度；类型按 genre 归类，缺类型归「未分类」。
-    func grouped(_ list: [RadioStation], dimension: RadioDimension, granularity: RegionGranularity) -> [(name: String, items: [RadioStation])] {
+    /// 广播页按地区分组：可再分国家/省份粒度，缺地区归「其它」。
+    func grouped(_ list: [RadioStation], granularity: RegionGranularity) -> [(name: String, items: [RadioStation])] {
         var order: [String] = []
         var map: [String: [RadioStation]] = [:]
         for s in list {
-            let raw: String
-            switch dimension {
-            case .region:
-                let g = (granularity == .country ? s.tags : s.group).trimmingCharacters(in: .whitespaces)
-                raw = g.isEmpty ? "其它" : g
-            case .genre:
-                raw = s.genreName.isEmpty ? "未分类" : s.genreName
-            }
+            let g = (granularity == .country ? s.tags : s.group).trimmingCharacters(in: .whitespaces)
+            let raw = g.isEmpty ? "其它" : g
             if map[raw] == nil { order.append(raw) }
             map[raw, default: []].append(s)
         }
