@@ -846,11 +846,11 @@ struct StationGridCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 8) {
-                LogoView(url: station.logo, size: 100, showsBackground: true)
+                LogoView(url: station.logo, size: 104, showsBackground: true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(station.name)
                         .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(2)
+                        .lineLimit(1)
                         .lineSpacing(2)
                         .foregroundStyle(playing ? Color.accentColor : .primary)
                     if !subtitle.isEmpty {
@@ -881,17 +881,15 @@ struct StationGridView: View {
     @EnvironmentObject private var player: PlayerManager
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: 150, maximum: .infinity), spacing: 16)]
+        [GridItem(.adaptive(minimum: 108, maximum: .infinity), spacing: 14)]
     }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 24) {
             ForEach(store.grouped(stations), id: \.name) { group in
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("\(group.name) · \(group.items.count)")
-                        .font(.subheadline).fontWeight(.semibold)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
+                    SectionHeader(title: group.name, showsChevron: true)
+                        .padding(.horizontal, 16)
                     LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(group.items) { s in
                             StationGridCard(
