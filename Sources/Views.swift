@@ -910,33 +910,27 @@ struct StationGridView: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
-                ForEach(store.grouped(stations), id: \.name) { group in
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("\(group.name) · \(group.items.count)")
-                            .font(.subheadline).fontWeight(.semibold)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 14)
-                        LazyVGrid(columns: columns, spacing: 16) {
-                            ForEach(group.items) { s in
-                                StationGridCard(
-                                    station: s,
-                                    playing: player.current?.id == s.id,
-                                    fav: store.favs.contains(s.id),
-                                    onTap: { player.play(s) },
-                                    onFav: { store.toggleFav(s) })
-                            }
+        LazyVStack(alignment: .leading, spacing: 24) {
+            ForEach(store.grouped(stations), id: \.name) { group in
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("\(group.name) · \(group.items.count)")
+                        .font(.subheadline).fontWeight(.semibold)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                    LazyVGrid(columns: columns, spacing: 16) {
+                        ForEach(group.items) { s in
+                            StationGridCard(
+                                station: s,
+                                playing: player.current?.id == s.id,
+                                fav: store.favs.contains(s.id),
+                                onTap: { player.play(s) },
+                                onFav: { store.toggleFav(s) })
                         }
-                        .padding(.horizontal, 16)
                     }
+                    .padding(.horizontal, 16)
                 }
             }
-            .padding(.bottom, 108)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 20, for: .scrollContent)
-        .scrollContentBackground(.hidden)
     }
 }
 
@@ -946,19 +940,24 @@ struct RadioTabView: View {
 
     var body: some View {
         let list = store.filteredStations()
-        VStack(spacing: 0) {
-            chips
-            if store.stations.isEmpty {
-                emptyState
-            } else if list.isEmpty {
-                Spacer()
-                Text("没有匹配的电台").foregroundStyle(.secondary)
-                Spacer()
-            } else {
-                StationGridView(stations: list)
+        ScrollView {
+            VStack(spacing: 12) {
+                chips
+                if store.stations.isEmpty {
+                    emptyState
+                } else if list.isEmpty {
+                    Spacer()
+                    Text("没有匹配的电台").foregroundStyle(.secondary)
+                    Spacer()
+                } else {
+                    StationGridView(stations: list)
+                }
             }
+            .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 20, for: .scrollContent)
+        .scrollContentBackground(.hidden)
         .navigationTitle("")
         .onAppear { selectFirstSubscription() }
     }
@@ -969,23 +968,37 @@ struct RadioTabView: View {
         store.activeFilter = store.subs.first?.id ?? "all"
     }
 
+    /// 订阅源切换：两段原生 Button 直接赋值。注意顶部必须留出间距、避开透明标题栏/工具栏的
+    /// 命中带：控件贴顶时鼠标点击会被标题栏命中区吃掉（AX 动作正常、真人/鼠标点不中）。
     private var chips: some View {
-        Picker("订阅源", selection: $store.activeFilter) {
+        HStack(spacing: 10) {
             ForEach(store.subs) { sub in
-                Text("\(sub.name)  \(store.stations.filter { $0.subId == sub.id }.count)")
-                    .tag(sub.id)
+                let selected = store.activeFilter == sub.id
+                Button {
+                    store.activeFilter = sub.id
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(sub.name)
+                        Text("\(store.stations.filter { $0.subId == sub.id }.count)")
+                            .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
+                    }
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 9)
+                .padding(.horizontal, 14)
+                .background {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(selected ? Color.accentColor : Color(NSColor.controlBackgroundColor))
+                }
             }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .font(.system(size: 15, weight: .medium))
-        .frame(height: 38)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.top, 20)
-        .padding(.bottom, 12)
+        .padding(.top, 16)
     }
-
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "dot.radiowaves.left.and.right")
