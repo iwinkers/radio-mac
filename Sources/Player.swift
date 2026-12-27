@@ -69,6 +69,7 @@ final class PlayerManager: ObservableObject {
                         self.retryPlay()
                     } else {
                         self.error = "播放失败，电台源可能不可用"
+                        self.markPlaybackFailed()
                     }
                 } else {
                     self.error = nil
@@ -120,6 +121,32 @@ final class PlayerManager: ObservableObject {
         player = p
         observe(item: item)
         p.play()
+    }
+
+    /// 播放失败/断流后把内存与快照回落为未播放，避免 Widget 残留暂停按钮。
+    private func markPlaybackFailed() {
+        isPlaying = false
+        PlaybackStore.save(currentId: current?.id, isPlaying: false)
+    }
+
+    /// 以 AVPlayer 真实播放速率/状态为准校正内存与快照；供回前台、外部入口调用，
+    /// 避免流被后台挂起或中断后，Widget 图标与实际收听状态脱节。
+    func syncWithActualState() {
+        guard let player, let item = player.currentItem else {
+            if isPlaying {
+                markPlaybackFailed()
+            }
+            return
+        }
+        if item.status == .failed {
+            if isPlaying { markPlaybackFailed() }
+            return
+        }
+        let actual = player.rate > 0
+        if actual != isPlaying {
+            isPlaying = actual
+            PlaybackStore.save(currentId: current?.id, isPlaying: actual)
+        }
     }
 
     /// 读取本地台标缓存原图，用于计算按钮主色；在后台线程调用。

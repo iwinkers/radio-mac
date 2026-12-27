@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.13.71"
+    private let appVersion = "1.13.72"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -59,6 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// 回到前台时以 AVPlayer 真实状态校正快照，避免后台挂起/中断后 Widget 图标脱节。
+    func applicationDidBecomeActive(_ notification: Notification) {
+        PlayerManager.shared.syncWithActualState()
     }
 
     /// 退出前主动落盘一次
@@ -183,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch url.host {
         case "toggle":
             // Widget 右上角暂停/继续当前电台（无播放内容时安全忽略）。
+            PlayerManager.shared.syncWithActualState()
             PlayerManager.shared.toggle()
         case "noiseStop":
             NoiseEngine.shared.stop()
