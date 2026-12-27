@@ -26,10 +26,9 @@ enum WindowAppearance {
     }
 }
 
-/// 设置页：窗口背景、侧栏透明度、订阅源导入/添加
+/// 设置页：侧栏透明度、订阅源导入/添加
 struct SettingsView: View {
     @EnvironmentObject private var sleep: SleepTimer
-    @AppStorage(WindowAppearance.key) private var opaqueBackground = false
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
     @State private var showAdd = false
     @State private var showImport = false
@@ -41,18 +40,6 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle(isOn: $opaqueBackground) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("窗口背景")
-                        Text("默认让侧栏透出桌面的毛玻璃。开启后整个窗口不透明，背景里动的东西不会透进来。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .toggleStyle(.switch)
-            }
             Section {
                 HStack(alignment: .center, spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -150,9 +137,6 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 560)
-        .onChange(of: opaqueBackground) { _, _ in
-            WindowAppearance.applyToOpenWindows()
-        }
         .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
         .sheet(isPresented: $showImport) { ImportLocalSheet() }
     }
