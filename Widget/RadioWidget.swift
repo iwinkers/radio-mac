@@ -107,11 +107,11 @@ struct RadioWidgetView: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
             }
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 if data.noiseActive, let noiseTitle = data.noiseTitle {
                     noiseView(title: noiseTitle)
                 } else if let station = data.current {
-                    LogoView(data: data.logoImage(for: station), name: station.name, size: 132)
+                    LogoView(data: data.logoImage(for: station), name: station.name, size: 112)
                     let prog = data.currentNext(for: station)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .top, spacing: 12) {
@@ -146,7 +146,7 @@ struct RadioWidgetView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    LogoView(data: nil, name: "电台", size: 132)
+                    LogoView(data: nil, name: "电台", size: 112)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("未在播放")
                             .font(.title3.weight(.semibold))
@@ -159,7 +159,7 @@ struct RadioWidgetView: View {
                 }
             }
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 22)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .widgetURL(URL(string: "youngmisterradio://"))
@@ -171,12 +171,12 @@ struct RadioWidgetView: View {
 
     /// 右列底部一排最近收听的其他电台小台标，整体靠右，最右小标与顶部播放按钮右缘对齐。
     private var recentRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Spacer()
             ForEach(Array(data.recentStations.prefix(4))) { station in
                 Link(destination: URL(string: "youngmisterradio://play?id=\(station.id)")
                      ?? URL(string: "youngmisterradio://")!) {
-                    LogoView(data: data.logoImage(for: station), name: station.name, size: 40)
+                    LogoView(data: data.logoImage(for: station), name: station.name, size: 32)
                 }
                 .buttonStyle(.plain)
             }
@@ -185,10 +185,10 @@ struct RadioWidgetView: View {
 
     /// 白噪音在播卡片：波形图标 + 噪音名，右侧停止按钮通过深链接停掉噪音。
     private func noiseView(title: String) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(Color.accentColor.opacity(0.15))
-                .frame(width: 132, height: 132)
+                .frame(width: 112, height: 112)
                 .overlay {
                     Image(systemName: "waveform")
                         .font(.system(size: 46, weight: .medium))
