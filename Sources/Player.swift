@@ -62,15 +62,22 @@ final class PlayerManager: ObservableObject {
     }
 
     func toggle() {
-        guard let player else { return }
-        if isPlaying {
-            player.pause()
-            isPlaying = false
+        if let player {
+            if isPlaying {
+                player.pause()
+                isPlaying = false
+            } else {
+                player.play()
+                isPlaying = true
+            }
+            PlaybackStore.save(currentId: current?.id, isPlaying: isPlaying)
+        } else if let current {
+            // 重启后无活跃音频会话、但保留了选中台：从 Widget 点继续时恢复播放该台。
+            play(current)
         } else {
-            player.play()
-            isPlaying = true
+            // 无选中台：校正残留的在播标记，避免快照与内存脱节。
+            PlaybackStore.save(currentId: nil, isPlaying: false)
         }
-        PlaybackStore.save(currentId: current?.id, isPlaying: isPlaying)
     }
 
     func stop() {

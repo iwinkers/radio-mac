@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.13.65"
+    private let appVersion = "1.13.66"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -29,6 +29,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         PlaybackStore.reconcile()
+
+        // 回填上次选中台到播放器内存（不自动起播），使重启后 current 与快照一致，
+        // Widget 点继续时可恢复该台，而不是因 player/current 为空被静默忽略。
+        if let pid = PlaybackStore.load().currentId,
+           let st = RadioStore.shared.stations.first(where: { $0.id == pid }) {
+            PlayerManager.shared.current = st
+        }
+
         buildMainMenu()
         buildMainWindow()
 
@@ -162,9 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { self.open(url) }
     }
 
-    @MainActor
     func application(_ application: NSApplication, open urls: [URL]) {
-        urls.forEach { open($0) }
+        urls.forEach { url in
+            DispatchQueue.main.async { self.open(url) }
+        }
     }
 
     @MainActor

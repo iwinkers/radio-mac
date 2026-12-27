@@ -46,17 +46,18 @@ enum PlaybackStore {
     /// 让主 App 与 Widget 都能定位到最近电台。主 App 进程同时兜底同步主快照到容器并刷新时间线。
     static func reconcile() {
         let existing = load()
-        if existing.currentId == nil, let recent = existing.recentIds?.first {
-            let state = PlaybackState(currentId: recent, isPlaying: false,
-                                      recentIds: existing.recentIds, accentHex: existing.accentHex)
-            guard let data = try? JSONEncoder().encode(state) else { return }
-            try? data.write(to: fileURL, options: .atomic)
-            if Bundle.main.bundleIdentifier != widgetBundleID {
-                try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
-                try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
-            }
-        }
+        let currentId = existing.currentId ?? existing.recentIds?.first
+        // 进程重启后不保留活跃音频会话：把残留的在播标记校正为未播，避免 Widget 按旧快照
+        // 显示暂停按钮，而主 App 内存已无播放会话、toggle 被静默 return，图标点了不变。
+        let state = PlaybackState(currentId: currentId, isPlaying: false,
+                                  recentIds: existing.recentIds, accentHex: existing.accentHex,
+                                  noiseActive: existing.noiseActive, noiseTitle: existing.noiseTitle,
+                                  timerDeadline: existing.timerDeadline)
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        try? data.write(to: fileURL, options: .atomic)
         if Bundle.main.bundleIdentifier != widgetBundleID {
+            try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
+            try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
             syncSnapshotToContainer()
             WidgetCenter.shared.reloadAllTimelines()
         }
