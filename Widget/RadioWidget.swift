@@ -188,7 +188,7 @@ struct RadioWidgetView: View {
                 }
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 22)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .widgetURL(URL(string: "youngmisterradio://"))
