@@ -15,6 +15,8 @@ final class PlayerManager: ObservableObject {
 
     private var player: AVPlayer?
     private var statusObs: NSKeyValueObservation?
+    /// 同一台播放失败后的自动重试次数（最多重试一次，避免源不可用时死循环）。
+    private var retryCount = 0
 
     func play(_ station: RadioStation) {
         stop()
@@ -23,6 +25,7 @@ final class PlayerManager: ObservableObject {
             error = "电台链接无效"
             return
         }
+        retryCount = 0
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         player.volume = volume
@@ -30,15 +33,7 @@ final class PlayerManager: ObservableObject {
         current = station
         error = nil
 
-        statusObs = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            Task { @MainActor in
-                if item.status == .failed {
-                    self?.error = "播放失败，电台源可能不可用"
-                } else {
-                    self?.error = nil
-                }
-            }
-        }
+        observe(item: item)
         player.play()
         isPlaying = true
         // 最近收听历史：当前电台置顶去重，限长 20 条，供 Widget 底部小台标使用。
@@ -48,6 +43,37 @@ final class PlayerManager: ObservableObject {
         if recent.count > 20 { recent = Array(recent.prefix(20)) }
         let hex = PlaybackStore.accentHex(for: logoCachedData(station))
         PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent, accentHex: hex)
+    }
+
+    /// 观察 item 状态：失败时自动重建重试一次，仍失败再报错。
+    private func observe(item: AVPlayerItem) {
+        statusObs = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if item.status == .failed {
+                    if self.retryCount < 1 {
+                        self.retryCount += 1
+                        self.retryPlay()
+                    } else {
+                        self.error = "播放失败，电台源可能不可用"
+                    }
+                } else {
+                    self.error = nil
+                }
+            }
+        }
+    }
+
+    /// 用当前选中台重建播放项重试一次。
+    private func retryPlay() {
+        guard let st = current, let url = URL(string: st.url) else { return }
+        statusObs?.invalidate()
+        let item = AVPlayerItem(url: url)
+        let p = AVPlayer(playerItem: item)
+        p.volume = volume
+        player = p
+        observe(item: item)
+        p.play()
     }
 
     /// 读取本地台标缓存原图，用于计算按钮主色。

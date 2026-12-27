@@ -157,15 +157,22 @@ final class Updater {
     private func downloadDMG(url: URL, tag: String) async throws -> String {
         let candidates = downloadCandidates(for: url)
         var lastError: Error = UpdateError.network
+        let dest = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("radio-update-\(tag).dmg")
         for (index, candidate) in candidates.enumerated() {
             do {
                 showPanel(index == 0 ? "正在下载更新包…" : "正在通过加速镜像下载…")
-                let data = try await fetchDMGData(from: candidate.url, timeout: candidate.timeout)
-                guard !data.isEmpty else { throw UpdateError.network }
-                let dest = URL(fileURLWithPath: NSTemporaryDirectory())
-                    .appendingPathComponent("radio-update-\(tag).dmg")
-                try? FileManager.default.removeItem(at: dest)
-                try data.write(to: dest)
+                let delegate = DownloadDelegate(dest: dest) { [weak self] written, expected in
+                    Task { @MainActor in
+                        guard expected > 0, let self else { return }
+                        let pct = Int(Double(written) / Double(expected) * 100)
+                        self.statusLabel?.stringValue = "正在下载更新包… \(min(pct, 99))%"
+                    }
+                }
+                try await delegate.download(candidate.url, timeout: candidate.timeout)
+                let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
+                let size = attrs?[.size] as? Int ?? 0
+                guard size > 0 else { throw UpdateError.network }
                 return dest.path
             } catch {
                 lastError = error
@@ -174,17 +181,6 @@ final class Updater {
             }
         }
         throw lastError
-    }
-
-    private func fetchDMGData(from url: URL, timeout: TimeInterval) async throws -> Data {
-        var req = RadioHTTP.request(for: url)
-        req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.timeoutInterval = timeout
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-            throw UpdateError.network
-        }
-        return data
     }
 
     /// 挂载 dmg → 定位卷内 .app → 自检版本与目标标签一致 → 拷贝到临时暂存目录。
@@ -392,6 +388,58 @@ final class Updater {
         panel = nil
         statusLabel = nil
         spinner = nil
+    }
+}
+
+/// 下载到临时文件并回调进度；走 downloadTask，不把整包读进内存。
+private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    private let dest: URL
+    private let onProgress: (Int64, Int64) -> Void
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var resumed = false
+
+    init(dest: URL, onProgress: @escaping (Int64, Int64) -> Void) {
+        self.dest = dest
+        self.onProgress = onProgress
+    }
+
+    func download(_ url: URL, timeout: TimeInterval) async throws {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = timeout
+        let session = URLSession(configuration: cfg)
+        let task = session.downloadTask(with: url)
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            self.continuation = cont
+            task.resume()
+        }
+    }
+
+    private func resume(throwing error: Error? = nil) {
+        guard !resumed else { return }
+        resumed = true
+        if let error { continuation?.resume(throwing: error) } else { continuation?.resume() }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        do {
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(at: location, to: dest)
+            resume()
+        } catch {
+            resume(throwing: error)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { resume(throwing: error) }
     }
 }
 

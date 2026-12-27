@@ -6,13 +6,15 @@ enum TimeParse {
     static let xmltvRegex = try! NSRegularExpression(
         pattern: #"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?"#)
     static let hmRegex = try! NSRegularExpression(pattern: #"(\d{1,2}):(\d{2})"#)
+    /// ISO8601DateFormatter 线程安全，可静态复用。
+    private static let iso = ISO8601DateFormatter()
 
     static func xmltvDate(_ raw: String?) -> Date? {
         guard let raw else { return nil }
         let s = raw.trimmingCharacters(in: .whitespaces)
         let range = NSRange(s.startIndex..., in: s)
         guard let m = xmltvRegex.firstMatch(in: s, range: range) else {
-            return ISO8601DateFormatter().date(from: s)
+            return iso.date(from: s)
         }
         // 第 6 组（秒）为可选，缺省时 range 为 NSNotFound；安全取 0，禁止强制解包。
         func group(_ i: Int) -> Int {
@@ -52,7 +54,7 @@ enum TimeParse {
             }
             if t.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(t) }
             if t.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(t, base: base) }
-            return ISO8601DateFormatter().date(from: t)
+            return iso.date(from: t)
         }
         return (resolve(startRaw), resolve(stopRaw))
     }

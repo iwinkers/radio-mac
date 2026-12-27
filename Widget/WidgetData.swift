@@ -8,13 +8,14 @@ enum WidgetTimeParse {
     static let xmltvRegex = try! NSRegularExpression(
         pattern: #"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?"#)
     static let hmRegex = try! NSRegularExpression(pattern: #"(\d{1,2}):(\d{2})"#)
+    private static let iso = ISO8601DateFormatter()
 
     static func xmltvDate(_ raw: String?) -> Date? {
         guard let raw else { return nil }
         let s = raw.trimmingCharacters(in: .whitespaces)
         let range = NSRange(s.startIndex..., in: s)
         guard let m = xmltvRegex.firstMatch(in: s, range: range) else {
-            return ISO8601DateFormatter().date(from: s)
+            return iso.date(from: s)
         }
         func group(_ i: Int) -> Int { Int(s[Range(m.range(at: i), in: s)!]) ?? 0 }
         var comps = DateComponents()
@@ -39,7 +40,7 @@ enum WidgetTimeParse {
             guard let raw, !raw.isEmpty else { return nil }
             if raw.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(raw) }
             if raw.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(raw, base: base) }
-            return ISO8601DateFormatter().date(from: raw)
+            return iso.date(from: raw)
         }
         return (resolve(startRaw), resolve(stopRaw))
     }

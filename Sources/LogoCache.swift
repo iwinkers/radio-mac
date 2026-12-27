@@ -1,12 +1,16 @@
 import Foundation
 import AppKit
 import CryptoKit
+import ImageIO
 
 /// 电台台标两级缓存：内存 NSCache + 本地磁盘目录。
 /// - 首次启动/刷新后后台批量预取所有台标并写磁盘；
 /// - 电台被移除后，同步清理不再被引用的台标缓存。
 final class LogoCache {
     static let shared = LogoCache()
+
+    /// 内存缓存位图的最大边长（显示尺寸 2x 左右，兼顾大图标），超出部分在解码时降采样。
+    private static let decodeSide = 256
 
     private let memory = NSCache<NSString, NSImage>()
     private let diskDir: URL
@@ -34,37 +38,66 @@ final class LogoCache {
         return diskDir.appendingPathComponent(name)
     }
 
-    /// 仅查缓存（内存 → 磁盘），不发起网络请求。
+    /// 仅查内存缓存；磁盘命中走 load 后台解码，避免在主线程读文件解码。
     func cachedImage(for urlString: String) -> NSImage? {
         guard let key = normalizedKey(urlString) else { return nil }
-        if let img = memory.object(forKey: key as NSString) { return img }
-        let file = fileURL(for: key)
-        if let data = try? Data(contentsOf: file), let img = NSImage(data: data) {
-            memory.setObject(img, forKey: key as NSString)
-            return img
-        }
-        return nil
+        return memory.object(forKey: key as NSString)
     }
 
-    /// 先查缓存，未命中再后台下载并写入磁盘；回调回主线程。
+    /// 先查内存，未命中在 ioQueue 读磁盘解码降采样，再未命中后台下载；回调回主线程。
     func load(urlString: String, completion: @escaping (NSImage?) -> Void) {
         guard let key = normalizedKey(urlString), let url = URL(string: key) else {
             completion(nil)
             return
         }
-        if let img = cachedImage(for: key) {
+        if let img = memory.object(forKey: key as NSString) {
             completion(img)
             return
         }
-        session.dataTask(with: RadioHTTP.request(for: url)) { data, _, _ in
-            guard let data, let img = NSImage(data: data) else {
-                DispatchQueue.main.async { completion(nil) }
+        let file = fileURL(for: key)
+        ioQueue.async {
+            if let data = try? Data(contentsOf: file),
+               let img = Self.downsampled(data: data) {
+                self.store(img, key: key)
+                DispatchQueue.main.async { completion(img) }
                 return
             }
-            self.memory.setObject(img, forKey: key as NSString)
-            try? data.write(to: self.fileURL(for: key))
-            DispatchQueue.main.async { completion(img) }
-        }.resume()
+            self.session.dataTask(with: RadioHTTP.request(for: url)) { data, _, _ in
+                guard let data, let img = Self.downsampled(data: data) else {
+                    DispatchQueue.main.async { completion(nil) }
+                    return
+                }
+                self.store(img, key: key)
+                try? data.write(to: file)
+                DispatchQueue.main.async { completion(img) }
+            }.resume()
+        }
+    }
+
+    private func store(_ img: NSImage, key: String) {
+        memory.setObject(img, forKey: key as NSString, cost: Self.byteCost(img))
+    }
+
+    /// 用 ImageIO 按目标边长降采样解码，避免把全分辨率位图留在内存里。
+    private static func downsampled(data: Data) -> NSImage? {
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+            kCGImageSourceThumbnailMaxPixelSize: decodeSide,
+            kCGImageSourceShouldAllowFloat: false,
+        ] as [CFString: Any]
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+    }
+
+    /// 位图字节估算（宽 × 高 × 4 字节/像素），供 NSCache totalCostLimit 生效。
+    private static func byteCost(_ img: NSImage) -> Int {
+        guard let rep = img.representations.first else { return 0 }
+        let w = Int(rep.size.width), h = Int(rep.size.height)
+        return w * h * 4
     }
 
     /// 后台批量预取台标：已在缓存的跳过，仅下载未命中项并写磁盘，不占内存缓存。
@@ -77,7 +110,7 @@ final class LogoCache {
                 semaphore.wait()
                 self.session.dataTask(with: RadioHTTP.request(for: url)) { data, _, _ in
                     defer { semaphore.signal() }
-                    guard let data, NSImage(data: data) != nil else { return }
+                    guard let data, CGImageSourceCreateWithData(data as CFData, nil) != nil else { return }
                     try? data.write(to: self.fileURL(for: key))
                 }.resume()
             }

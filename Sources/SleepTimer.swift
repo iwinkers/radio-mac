@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 /// 睡眠定时器：倒计时结束后同时停止电台与白噪音，助眠场景使用。
 /// 短期会话行为，不做持久化；App 退出时定时器随进程销毁。
@@ -11,38 +12,56 @@ final class SleepTimer: ObservableObject {
 
     @Published var remainingSeconds: Int = 0
     private var timer: Timer?
+    /// 截止时间（绝对时间）；后台/休眠期间 Timer 暂停，回到前台按它校正剩余秒数。
+    private var deadline: Date?
+    private var activeObserver: NSObjectProtocol?
 
     var isActive: Bool { remainingSeconds > 0 }
 
-    private init() {}
+    private init() {
+        // 从后台休眠/挂起回到前台时，按截止时间校正，避免倒计时被系统暂停后失真。
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reconcile() }
+        }
+    }
 
     /// 开启倒计时（分钟，范围 1–180）；再次调用会重置为新时长。
     func start(minutes: Int) {
         let clamped = max(1, min(180, minutes))
         stopTimer()
         remainingSeconds = clamped * 60
-        let deadline = Date().addingTimeInterval(Double(clamped * 60))
-        PlaybackStore.saveTimer(deadline: deadline.timeIntervalSince1970)
+        deadline = Date().addingTimeInterval(Double(clamped * 60))
+        if let deadline { PlaybackStore.saveTimer(deadline: deadline.timeIntervalSince1970) }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
     }
 
     private func tick() {
-        guard isActive else { return }
-        remainingSeconds -= 1
+        guard isActive, let deadline else { return }
+        reconcile()
         if remainingSeconds <= 0 {
             stopTimer()
             remainingSeconds = 0
+            self.deadline = nil
             PlaybackStore.saveTimer(deadline: nil)
             stopAll()
         }
+    }
+
+    /// 按绝对截止时间重算剩余秒数；已过期归零，由调用方决定是否结束。
+    private func reconcile() {
+        guard let deadline else { return }
+        let left = Int(deadline.timeIntervalSince(Date()).rounded(.down))
+        remainingSeconds = max(0, left)
     }
 
     /// 取消定时，不停止当前播放。
     func cancel() {
         stopTimer()
         remainingSeconds = 0
+        deadline = nil
         PlaybackStore.saveTimer(deadline: nil)
     }
 

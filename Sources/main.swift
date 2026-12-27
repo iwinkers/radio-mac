@@ -6,8 +6,10 @@ import SwiftUI
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
+// 事件类 'CORE'（kCoreEventClass），事件 ID 'GURL'（kGetURL）；
+// 事件类不能与事件 ID 混淆，否则 GetURL 深链接事件匹配不上、回调静默丢失。
 NSAppleEventManager.shared().setEventHandler(
     delegate, andSelector: #selector(AppDelegate.handleGetURL(_:_:)),
-    forEventClass: AEEventClass(0x4755524C),
+    forEventClass: AEEventClass(0x434F5245),
     andEventID: AEEventID(0x4755524C))
 app.run()
