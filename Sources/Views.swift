@@ -1038,7 +1038,7 @@ struct FavTabView: View {
     }
 }
 
-/// 收藏页可重排行列表；长按整行拖拽即可调整顺序。
+/// 收藏页可重排行列表；仅悬停在左侧手柄处启用拖拽，避免与行内播放/收藏按钮手势冲突。
 struct FavList: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
@@ -1046,7 +1046,13 @@ struct FavList: View {
 
     var body: some View {
         List {
-            rows
+            ForEach(stations) { station in
+                FavRow(station: station,
+                       playing: player.current?.id == station.id,
+                       onTap: { player.play(station) },
+                       onFav: { store.toggleFav(station) })
+            }
+            .onMove(perform: store.moveFav)
         }
         .listStyle(.plain)
         .ignoresSafeArea(.container, edges: .top)
@@ -1054,24 +1060,62 @@ struct FavList: View {
         .contentMargins(.bottom, 108, for: .scrollContent)
         .scrollContentBackground(.hidden)
     }
+}
 
-    @ViewBuilder
-    private var rows: some View {
-        ForEach(stations) { station in
-            row(station)
-        }
-        .onMove(perform: store.moveFav)
+private struct FavRow: View {
+    @EnvironmentObject private var store: RadioStore
+    let station: RadioStation
+    let playing: Bool
+    let onTap: () -> Void
+    let onFav: () -> Void
+    @State private var handleHover = false
+
+    private var subtitle: String {
+        let br = station.bitrate.trimmingCharacters(in: .whitespaces)
+        let bitratePart = (br.isEmpty || br == "0") ? "" : br + " kbps"
+        return [station.codec, bitratePart, station.tags]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private func row(_ station: RadioStation) -> some View {
-        StationRow(
-            station: station,
-            playing: player.current?.id == station.id,
-            fav: true,
-            onTap: { player.play(station) },
-            onFav: { store.toggleFav(station) })
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
+    private var epgLine: String {
+        let (cur, next) = store.currentNext(for: station)
+        if let cur {
+            var t = "正在播放：\(cur.title)"
+            if let next { t += "　接着：\(next.title)" }
+            return t
+        }
+        return ""
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .onHover { handleHover = $0 }
+            LogoView(url: station.logo, size: 46)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(station.name)
+                    .font(.headline).lineLimit(1)
+                    .foregroundStyle(playing ? Color.accentColor : .primary)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if !epgLine.isEmpty {
+                    Text(epgLine).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                }
+            }
+            Spacer()
+            Button(action: onFav) {
+                Image(systemName: "star.fill").foregroundStyle(.orange)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .moveDisabled(!handleHover)
     }
 }
 
