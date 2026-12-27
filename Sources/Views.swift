@@ -990,14 +990,12 @@ struct RadioTabView: View {
     /// 不经过 SwiftUI 手势桥接，规避快速连续点击/与 ScrollView 滚动手势竞争时 mouseUp 丢失。
     private var chips: some View {
         HStack {
-            NativeSegmentedControl(
+            PillSegmentedControl(
                 selection: $selected,
                 items: store.subs.map { sub in
                     (id: sub.id, title: "\(sub.name)  \(subCount[sub.id] ?? 0)")
                 }
             )
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(height: 56)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)

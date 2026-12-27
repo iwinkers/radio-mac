@@ -1,58 +1,43 @@
 import SwiftUI
-import AppKit
 
-/// 订阅源/分类切换的分段控件。
-///
-/// 包装 AppKit 原生 `NSSegmentedControl`，走系统 responder chain，点击可靠；
-/// 尺寸档位与标题字体在封装层显式控制，避免 SwiftUI Picker(.segmented)
-/// 被系统固定字号/高度、外层 frame 拉伸不生效的问题。
-struct NativeSegmentedControl: NSViewRepresentable {
+/// 订阅源/分类切换的胶囊分段控件，复刻「四季」面板样式：
+/// 外层一圈液态玻璃槽，选中段浮起一颗紫色圆角胶囊 + 白字，未选中段为灰色文字。
+struct PillSegmentedControl: View {
     @Binding var selection: String
     let items: [(id: String, title: String)]
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    /// 选中胶囊配色（取参考图取样值 RGB 108,108,221）。
+    private let pillColor = Color(red: 108 / 255, green: 108 / 255, blue: 221 / 255)
 
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let seg = NSSegmentedControl(
-            labels: items.map { $0.title },
-            trackingMode: .selectOne,
-            target: context.coordinator,
-            action: #selector(Coordinator.pick(_:))
-        )
-        seg.controlSize = .large
-        seg.segmentStyle = .rounded
-        seg.target = context.coordinator
-        seg.action = #selector(Coordinator.pick(_:))
-        if let cell = seg.cell {
-            cell.font = NSFont.systemFont(ofSize: 18, weight: .semibold)
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(items, id: \.id) { item in
+                let isOn = selection == item.id
+                Button {
+                    selection = item.id
+                } label: {
+                    Text(item.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isOn ? Color.white : Color.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background {
+                            if isOn {
+                                Capsule().fill(pillColor)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        seg.autoresizingMask = []
-        seg.frame.size = seg.fittingSize
-        if let idx = items.firstIndex(where: { $0.id == selection }) {
-            seg.selectedSegment = idx
+        .padding(4)
+        .background {
+            Capsule().fill(.ultraThinMaterial)
         }
-        return seg
-    }
-
-    func updateNSView(_ nsView: NSSegmentedControl, context: Context) {
-        // 订阅源增删或标题变化时重建段，再同步选中项。
-        nsView.segmentCount = items.count
-        for (i, item) in items.enumerated() {
-            nsView.setLabel(item.title, forSegment: i)
-        }
-        if let idx = items.firstIndex(where: { $0.id == selection }) {
-            nsView.selectedSegment = idx
-        }
-    }
-
-    final class Coordinator: NSObject {
-        var parent: NativeSegmentedControl
-        init(_ parent: NativeSegmentedControl) { self.parent = parent }
-
-        @objc func pick(_ sender: NSSegmentedControl) {
-            let idx = sender.selectedSegment
-            guard parent.items.indices.contains(idx) else { return }
-            parent.selection = parent.items[idx].id
+        .overlay {
+            Capsule().strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
         }
     }
 }
