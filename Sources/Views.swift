@@ -1441,6 +1441,7 @@ struct SubscriptionRowView: View {
         .overlay {
             RoundedRectangle(cornerRadius: 12)
                 .fill(Color.white.opacity(hovering ? 0.06 : 0))
+                .allowsHitTesting(false)
         }
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onHover { hovering = $0 }
