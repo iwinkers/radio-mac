@@ -125,49 +125,61 @@ struct RadioWidgetView: View {
     private var data: WidgetData { entry.data }
 
     var body: some View {
-        HStack(spacing: 14) {
-            if data.noiseActive, let noiseTitle = data.noiseTitle {
-                noiseView(title: noiseTitle)
-            } else if let station = data.current {
-                LogoView(data: data.logoImage(for: station), name: station.name, size: 132)
-                let prog = data.currentNext(for: station)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(station.name)
-                                .font(.title3.weight(.semibold))
-                                .lineLimit(1)
-                            Text(data.groupName(station))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            if let cur = prog.cur {
-                                Text(cur.title)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                        playToggleButton(station: station)
-                    }
-                    Spacer(minLength: 0)
-                    if !data.recentStations.isEmpty {
-                        recentRow
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                LogoView(data: nil, name: "电台", size: 132)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("未在播放")
-                        .font(.title3.weight(.semibold))
-                    Text("点击进入电台收听")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+        VStack(spacing: 8) {
+            if data.timerActive {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.fill")
+                    Text("定时 \(data.timerRemainingText)")
                     Spacer()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 14) {
+                if data.noiseActive, let noiseTitle = data.noiseTitle {
+                    noiseView(title: noiseTitle)
+                } else if let station = data.current {
+                    LogoView(data: data.logoImage(for: station), name: station.name, size: 132)
+                    let prog = data.currentNext(for: station)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(station.name)
+                                    .font(.title3.weight(.semibold))
+                                    .lineLimit(1)
+                                Text(data.groupName(station))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                if let cur = prog.cur {
+                                    Text(cur.title)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            playToggleButton(station: station)
+                        }
+                        Spacer(minLength: 0)
+                        if !data.recentStations.isEmpty {
+                            recentRow
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    LogoView(data: nil, name: "电台", size: 132)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("未在播放")
+                            .font(.title3.weight(.semibold))
+                        Text("点击进入电台收听")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .padding(.horizontal, 18)

@@ -103,6 +103,20 @@ struct WidgetData {
         return t
     }
 
+    /// 睡眠定时是否仍在进行（截止时间晚于当前）。
+    var timerActive: Bool {
+        guard let d = playback?.timerDeadline else { return false }
+        return d > Date().timeIntervalSince1970
+    }
+
+    /// 定时剩余 mm:ss
+    var timerRemainingText: String {
+        guard timerActive, let d = playback?.timerDeadline else { return "" }
+        let sec = max(0, Int(d - Date().timeIntervalSince1970))
+        let m = sec / 60, s = sec % 60
+        return String(format: "%d:%02d", m, s)
+    }
+
     var favStations: [RadioStation] {
         guard let snap = snapshot else { return [] }
         return snap.stations.filter { snap.favs.contains($0.id) }

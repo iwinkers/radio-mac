@@ -33,6 +33,7 @@ struct SettingsView: View {
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
     @State private var showAdd = false
     @State private var showImport = false
+    @State private var customMinutes = "30"
 
     private var opacityPercent: String {
         "\(Int((sidebarOpacity * 100).rounded()))%"
@@ -101,6 +102,20 @@ struct SettingsView: View {
                                 }
                                 .buttonStyle(.borderless)
                             }
+                            Divider()
+                            TextField("分钟", text: $customMinutes)
+                                .frame(width: 52)
+                                .textFieldStyle(.roundedBorder)
+                                .monospacedDigit()
+                            Button {
+                                if let m = Int(customMinutes.trimmingCharacters(in: .whitespaces)),
+                                   (1...180).contains(m) {
+                                    sleep.start(minutes: m)
+                                }
+                            } label: {
+                                Label("开始", systemImage: "play.circle")
+                            }
+                            .buttonStyle(.borderless)
                         }
                     }
                 }

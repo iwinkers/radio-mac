@@ -14,6 +14,8 @@ struct PlaybackState: Codable {
     /// 白噪音在播状态；旧快照缺失按未播处理。
     var noiseActive: Bool?
     var noiseTitle: String?
+    /// 睡眠定时截止时间戳（epoch 秒）；缺失表示未开启。
+    var timerDeadline: Double?
 }
 
 enum PlaybackStore {
@@ -87,10 +89,28 @@ enum PlaybackStore {
             accentHex: accentHex ?? existing.accentHex,
             noiseActive: noiseActive ?? existing.noiseActive,
             // 显式停止噪音时清空标题；未传噪音状态时保留旧标题。
-            noiseTitle: noiseActive == false ? nil : (noiseTitle ?? existing.noiseTitle))
+            noiseTitle: noiseActive == false ? nil : (noiseTitle ?? existing.noiseTitle),
+            timerDeadline: existing.timerDeadline)
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
         // 主 App（非 appex 进程）同步一份到小组件容器，并通知组件立即刷新时间线。
+        if Bundle.main.bundleIdentifier != widgetBundleID {
+            try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
+            try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    /// 单独更新睡眠定时截止时间戳；传 nil 表示取消。其余字段保留。
+    static func saveTimer(deadline: Double?) {
+        let existing = load()
+        let state = PlaybackState(
+            currentId: existing.currentId, isPlaying: existing.isPlaying,
+            recentIds: existing.recentIds, accentHex: existing.accentHex,
+            noiseActive: existing.noiseActive, noiseTitle: existing.noiseTitle,
+            timerDeadline: deadline)
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        try? data.write(to: fileURL, options: .atomic)
         if Bundle.main.bundleIdentifier != widgetBundleID {
             try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
             try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)

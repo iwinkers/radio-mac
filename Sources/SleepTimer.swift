@@ -16,10 +16,13 @@ final class SleepTimer: ObservableObject {
 
     private init() {}
 
-    /// 开启倒计时（分钟）；再次调用会重置为新时长。
+    /// 开启倒计时（分钟，范围 1–180）；再次调用会重置为新时长。
     func start(minutes: Int) {
+        let clamped = max(1, min(180, minutes))
         stopTimer()
-        remainingSeconds = max(0, minutes * 60)
+        remainingSeconds = clamped * 60
+        let deadline = Date().addingTimeInterval(Double(clamped * 60))
+        PlaybackStore.saveTimer(deadline: deadline.timeIntervalSince1970)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -31,6 +34,7 @@ final class SleepTimer: ObservableObject {
         if remainingSeconds <= 0 {
             stopTimer()
             remainingSeconds = 0
+            PlaybackStore.saveTimer(deadline: nil)
             stopAll()
         }
     }
@@ -39,6 +43,7 @@ final class SleepTimer: ObservableObject {
     func cancel() {
         stopTimer()
         remainingSeconds = 0
+        PlaybackStore.saveTimer(deadline: nil)
     }
 
     private func stopTimer() {
