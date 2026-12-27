@@ -119,7 +119,9 @@ struct RadioWidgetView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(station.name)
                                     .font(.title3.weight(.semibold))
-                                    .lineLimit(1)
+                                    .lineLimit(2)
+                                    .lineSpacing(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Text(data.groupName(station))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)

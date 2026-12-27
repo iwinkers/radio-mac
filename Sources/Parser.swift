@@ -253,6 +253,7 @@ enum ListParser {
             ? extRaw.components(separatedBy: ";").first?.trimmingCharacters(in: .whitespaces) ?? ""
             : pick(["kind","codec","format"])
         let tags = country.isEmpty ? pick(["source","tags","genre","type"]) : country
+        let genre = pick(["type","genre"]).trimmingCharacters(in: .whitespaces)
         let rawBitrate = pick(["bitrate","bitrate_kbps","kbps","rate"])
         // 源列表测不到有效码率时常填 0 占位，0 视同缺失，不展示为「0 kbps」
         let bitrate = rawBitrate.trimmingCharacters(in: .whitespaces) == "0" ? "" : rawBitrate
@@ -295,6 +296,7 @@ enum ListParser {
             codec: codec,
             bitrate: bitrate,
             programs: programs,
+            genre: genre.isEmpty ? nil : genre,
             epgSchema: epgSchema)
     }
 

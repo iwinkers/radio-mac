@@ -498,6 +498,25 @@ final class RadioStore: ObservableObject {
         return order.map { ($0, map[$0] ?? []) }
     }
 
+    /// 广播页按维度分组：地区可再分国家/省份粒度；类型按 genre 归类，缺类型归「未分类」。
+    func grouped(_ list: [RadioStation], dimension: RadioDimension, granularity: RegionGranularity) -> [(name: String, items: [RadioStation])] {
+        var order: [String] = []
+        var map: [String: [RadioStation]] = [:]
+        for s in list {
+            let raw: String
+            switch dimension {
+            case .region:
+                let g = (granularity == .country ? s.tags : s.group).trimmingCharacters(in: .whitespaces)
+                raw = g.isEmpty ? "其它" : g
+            case .genre:
+                raw = s.genreName.isEmpty ? "未分类" : s.genreName
+            }
+            if map[raw] == nil { order.append(raw) }
+            map[raw, default: []].append(s)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
     /// 各订阅源电台数量：随 stations 缓存，避免每次界面重算全量遍历计数。
     func stationCountBySub() -> [String: Int] {
         if let subCountCache { return subCountCache }

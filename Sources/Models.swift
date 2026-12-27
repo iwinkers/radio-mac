@@ -55,8 +55,29 @@ struct RadioStation: Codable, Identifiable, Equatable, Sendable {
     var codec: String
     var bitrate: String
     var programs: [ProgramItem]
+    /// 电台类型（流派/节目取向，如 交通/音乐/新闻综合/财经）。来自源站 type/genre；旧快照或无源类型时为 nil。
+    var genre: String? = nil
     /// 远程节目单接口描述（来自在线源站 epg_api），旧快照为 nil。
     var epgSchema: RemoteEPG? = nil
+
+    /// 类型展示名：nil/空 归为未分类时由调用方兜底，这里仅返回去空白后的原始类型。
+    var genreName: String { (genre ?? "").trimmingCharacters(in: .whitespaces) }
+}
+
+// MARK: - 广播页分组维度
+
+/// 广播页浏览分组维度：地区 / 类型。
+enum RadioDimension: String, CaseIterable, Identifiable {
+    case region, genre
+    var id: String { rawValue }
+    var title: String { self == .region ? "地区" : "类型" }
+}
+
+/// 地区分组粒度：国家大区（tags）/ 省份国家（group）。
+enum RegionGranularity: String, CaseIterable, Identifiable {
+    case country, province
+    var id: String { rawValue }
+    var title: String { self == .country ? "国家" : "省份" }
 }
 
 // MARK: - 订阅源
