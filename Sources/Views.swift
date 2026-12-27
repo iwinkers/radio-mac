@@ -1510,34 +1510,54 @@ struct LogoView: View {
     var size: CGFloat = 46
     var showsBackground: Bool = true
     @State private var image: NSImage?
+    @State private var opaque = false
+
+    private var cornerRadius: CGFloat { size * 0.2237 }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(showsBackground ? Color.white : Color.clear)
             .frame(width: size, height: size)
             .overlay {
                 if let image {
-                    // 完整适配居中：横版/竖版台标都不裁切，留白均匀
-                    Image(nsImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .padding(size * 0.10)
+                    // 满幅照片/渐变图铺满图标盒并外沿裁圆角；透明底品牌标居中留白
+                    if opaque {
+                        Image(nsImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                            .clipped()
+                    } else {
+                        Image(nsImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .padding(size * 0.10)
+                    }
                 } else {
                     placeholder
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .onAppear {
                 guard image == nil else { return }
                 if let cached = LogoCache.shared.cachedImage(for: url) {
                     image = cached
+                    opaque = Self.isOpaque(cached)
                 } else {
                     LogoCache.shared.load(urlString: url) { img in
-                        if let img { image = img }
+                        if let img {
+                            image = img
+                            opaque = Self.isOpaque(img)
+                        }
                     }
                 }
             }
+    }
+
+    private static func isOpaque(_ img: NSImage) -> Bool {
+        guard let rep = img.representations.first else { return false }
+        return !rep.hasAlpha
     }
 
     private var placeholder: some View {
