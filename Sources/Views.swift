@@ -796,7 +796,7 @@ struct StationCard: View {
             player.play(station)
         } label: {
             VStack(spacing: 8) {
-                LogoView(url: station.logo, size: 100, showsBackground: false)
+                LogoView(url: station.logo, size: 84, showsBackground: false)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(station.name)
                         .font(.system(size: 15, weight: .semibold))
@@ -858,7 +858,7 @@ struct StationGridCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 8) {
-                LogoView(url: station.logo, size: 100, showsBackground: false)
+                LogoView(url: station.logo, size: 84, showsBackground: false)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .top, spacing: 4) {
                         Text(station.name)
@@ -885,7 +885,7 @@ struct StationGridCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(11)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 188, maxHeight: 188, alignment: .topLeading)
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
