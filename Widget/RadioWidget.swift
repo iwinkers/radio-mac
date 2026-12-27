@@ -16,35 +16,6 @@ extension NSColor {
     }
 }
 
-/// 预渲染按钮位图：圆底淡主色 + 实心播放/暂停图形，original 模式避免被 Link 按模板染色。
-private func buttonGlyphImage(isPlaying: Bool, color: NSColor) -> NSImage {
-    let size = NSSize(width: 38, height: 38)
-    let img = NSImage(size: size)
-    img.lockFocus()
-    color.withAlphaComponent(0.12).setFill()
-    NSBezierPath(ovalIn: NSRect(origin: .zero, size: size)).fill()
-    color.setFill()
-    if isPlaying {
-        let barW: CGFloat = 4, barH: CGFloat = 15, gap: CGFloat = 4
-        let totalW = barW * 2 + gap
-        let x0 = (size.width - totalW) / 2
-        let y0 = (size.height - barH) / 2
-        for i in 0..<2 {
-            let r = NSRect(x: x0 + CGFloat(i) * (barW + gap), y: y0, width: barW, height: barH)
-            NSBezierPath(roundedRect: r, xRadius: 1.5, yRadius: 1.5).fill()
-        }
-    } else {
-        let tx: CGFloat = 12, ty: CGFloat = 11, tw: CGFloat = 14, th: CGFloat = 16
-        let tri = NSBezierPath()
-        tri.move(to: NSPoint(x: tx, y: ty))
-        tri.line(to: NSPoint(x: tx, y: ty + th))
-        tri.line(to: NSPoint(x: tx + tw, y: ty + th / 2))
-        tri.close()
-        tri.fill()
-    }
-    img.unlockFocus()
-    return img
-}
 
 // MARK: - 时间线条目
 
@@ -249,15 +220,15 @@ struct RadioWidgetView: View {
     private func playToggleButton(station: RadioStation) -> some View {
         let isPlaying = data.isPlaying
         let accent = NSColor(hex: data.playback?.accentHex) ?? .controlAccentColor
-        let glyph = buttonGlyphImage(isPlaying: isPlaying, color: accent)
         let url = isPlaying
             ? URL(string: "youngmisterradio://toggle")
             : URL(string: "youngmisterradio://play?id=\(station.id)")
         return Link(destination: url ?? URL(string: "youngmisterradio://")!) {
-            Image(nsImage: glyph)
-                .resizable()
-                .renderingMode(.original)
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(nsColor: accent))
                 .frame(width: 38, height: 38)
+                .background(Circle().fill(Color(nsColor: accent).opacity(0.12)))
         }
         .buttonStyle(.plain)
     }
