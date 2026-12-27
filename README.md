@@ -77,4 +77,4 @@ project.yml       XcodeGen 工程定义
 
 ## 版本
 
-当前 1.13.70（build 149）。
+当前 1.13.71（build 150）。

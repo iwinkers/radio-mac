@@ -571,15 +571,26 @@ struct SearchTabView: View {
     @EnvironmentObject private var store: RadioStore
     @State private var segment: SearchSegment = .type
     @State private var selected: SearchCategory?
-
-    private var baseStations: [RadioStation] {
-        store.stations
-    }
+    /// 分类分桶缓存：仅在切换分段或电台列表版本变化时重算，避免每次界面刷新全量遍历分桶。
+    @State private var cachedCategories: [SearchCategory] = []
+    @State private var cachedSegment: SearchSegment?
+    @State private var cachedVersion: Int = -1
 
     private var categories: [SearchCategory] {
+        if cachedSegment == segment, cachedVersion == store.stationsVersion {
+            return cachedCategories
+        }
+        let result = buildCategories()
+        cachedCategories = result
+        cachedSegment = segment
+        cachedVersion = store.stationsVersion
+        return result
+    }
+
+    private func buildCategories() -> [SearchCategory] {
         var order: [String] = []
         var map: [String: [RadioStation]] = [:]
-        for s in baseStations {
+        for s in store.stations {
             let raw: String
             switch segment {
             case .type:
@@ -953,11 +964,9 @@ struct RadioTabView: View {
         store.activeFilter = store.subs.first?.id ?? "all"
     }
 
-    /// 各订阅源电台数量：body 内预计算一次，标签内查表 O(1)，避免每个按钮 label 全量过滤。
+    /// 各订阅源电台数量：store 内随列表缓存，标签内查表 O(1)。
     private var subCount: [String: Int] {
-        var dict: [String: Int] = [:]
-        for s in store.stations { dict[s.subId, default: 0] += 1 }
-        return dict
+        store.stationCountBySub()
     }
 
     /// 订阅源切换：AppKit 原生分段控件（NSSegmentedControl），事件走 responder chain，

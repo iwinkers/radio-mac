@@ -220,18 +220,54 @@ final class Updater {
     }
 
     /// 写后台覆盖安装脚本并启动；脚本在主进程退出后替换当前运行的 .app 并重新打开。
+    /// 安装走「旁置拷贝 → 备份旧包 → 原子上位 → 失败回滚」：先把新包拷到目标旁置目录并校验
+    /// bundle 完整，再把旧包改名备份，同卷原子改名上位；任一步失败都保留/还原旧包，避免旧包已删、
+    /// 新包没拷完导致 App 缺失。
     private func installAndRelaunch(stagedApp: URL) async throws {
         let dest = Bundle.main.bundlePath
         let script = """
         #!/bin/sh
         exec >> /tmp/radio-update.log 2>&1
+        DEST="\(dest)"
+        NEW="\(dest).radio-new"
+        OLD="\(dest).radio-old"
+        STAGED="\(stagedApp.path)"
+
         sleep 1.6
         for pid in $(pgrep -x Radio); do kill "$pid" 2>/dev/null; done
         sleep 0.6
-        rm -rf "\(dest)"
-        /usr/bin/ditto "\(stagedApp.path)" "\(dest)"
-        /usr/bin/xattr -dr com.apple.quarantine "\(dest)" 2>/dev/null
-        /usr/bin/open "\(dest)"
+
+        rm -rf "$NEW" "$OLD"
+
+        # 1. 新包先拷到目标旁置临时目录，bundle 完整后再动旧包
+        if ! /usr/bin/ditto "$STAGED" "$NEW"; then
+          echo "[radio-update] ditto staged -> new failed"
+          rm -rf "$NEW"
+          exit 1
+        fi
+        if [ ! -d "$NEW/Contents" ]; then
+          echo "[radio-update] new bundle invalid"
+          rm -rf "$NEW"
+          exit 1
+        fi
+
+        # 2. 旧包改名备份（同卷，不删除）
+        if [ -d "$DEST" ]; then
+          mv "$DEST" "$OLD" || { rm -rf "$NEW"; echo "[radio-update] backup old failed"; exit 1; }
+        fi
+
+        # 3. 新包原子上位（同卷 mv 为原子改名）；失败则把旧包还原
+        if ! mv "$NEW" "$DEST"; then
+          echo "[radio-update] replace failed, rolling back"
+          if [ -d "$OLD" ]; then mv "$OLD" "$DEST"; fi
+          rm -rf "$NEW"
+          exit 1
+        fi
+
+        # 4. 上位成功，清理备份与临时目录，去掉隔离属性后重新打开
+        rm -rf "$OLD"
+        /usr/bin/xattr -dr com.apple.quarantine "$DEST" 2>/dev/null
+        /usr/bin/open "$DEST"
         """
         let scriptURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("radio-update.sh")

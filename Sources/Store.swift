@@ -28,6 +28,10 @@ final class RadioStore: ObservableObject {
     /// 派生列表缓存：favStations / orderedFavStations 在 favs/favOrder/stations 变化时失效。
     private var favCache: [RadioStation]?
     private var orderedFavCache: [RadioStation]?
+    /// 各订阅源台数统计缓存：stations 变化时失效。
+    private var subCountCache: [String: Int]?
+    /// 电台列表内容版本号：stations 增删/替换时递增，供视图层判断分类/统计缓存是否过期。
+    private(set) var stationsVersion = 0
     /// 远程节目单失败退避：key 为 station.id，值为允许下次重试的时间点。
     private var remoteFail: [String: Date] = [:]
     /// 发现页两段结果缓存的版本号；stations / epg / 远程节目单变化时递增使旧缓存失效。
@@ -88,6 +92,7 @@ final class RadioStore: ObservableObject {
         remotePrograms = snap.remotePrograms ?? [:]
         refreshLogoCache()
         rebuildSearchKeys()
+        bumpStationsVersion()
     }
 
     /// 后台预取当前所有台标，并清理已不再被引用的台标缓存。
@@ -268,6 +273,7 @@ final class RadioStore: ObservableObject {
             invalidateProgramCache()
             invalidateDerived()
             rebuildSearchKeys()
+            bumpStationsVersion()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
 
@@ -350,6 +356,7 @@ final class RadioStore: ObservableObject {
             invalidateProgramCache()
             invalidateDerived()
             rebuildSearchKeys()
+            bumpStationsVersion()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
 
@@ -383,6 +390,7 @@ final class RadioStore: ObservableObject {
         invalidateProgramCache()
         invalidateDerived()
         rebuildSearchKeys()
+        bumpStationsVersion()
         save()
         refreshLogoCache()
     }
@@ -482,6 +490,15 @@ final class RadioStore: ObservableObject {
         return order.map { ($0, map[$0] ?? []) }
     }
 
+    /// 各订阅源电台数量：随 stations 缓存，避免每次界面重算全量遍历计数。
+    func stationCountBySub() -> [String: Int] {
+        if let subCountCache { return subCountCache }
+        var dict: [String: Int] = [:]
+        for s in stations { dict[s.subId, default: 0] += 1 }
+        self.subCountCache = dict
+        return dict
+    }
+
     // MARK: 发现页
 
     /// 发现页「新鲜上线」：优先展示源站标记为新上线的电台，不足时补其余电台。
@@ -554,6 +571,12 @@ final class RadioStore: ObservableObject {
     private func invalidateDerived() {
         favCache = nil
         orderedFavCache = nil
+    }
+
+    /// stations 增删/替换后递增列表版本号，并清空订阅源台数统计缓存。
+    private func bumpStationsVersion() {
+        stationsVersion += 1
+        subCountCache = nil
     }
 
     /// 惰性拉取单台远程节目单（带 TTL 缓存与并发去重），失败静默不影响列表。
