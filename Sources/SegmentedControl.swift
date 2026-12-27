@@ -11,10 +11,14 @@ struct NativeSegmentedControl: View {
     var body: some View {
         Picker("", selection: $selection) {
             ForEach(items, id: \.id) { item in
-                Text(item.title).tag(item.id)
+                Text(item.title)
+                    .font(.system(size: 16, weight: .medium))
+                    .tag(item.id)
             }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
     }
 }
