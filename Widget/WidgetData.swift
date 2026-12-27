@@ -128,9 +128,9 @@ struct WidgetData {
     /// 最近收听的其他电台（按收听时间倒序，排除当前正在播放的），供 Widget 底部小台标。
     var recentStations: [RadioStation] {
         guard let snap = snapshot, let ids = playback?.recentIds else { return [] }
+        let byId = snap.stations.reduce(into: [String: RadioStation]()) { $0[$1.id] = $1 }
         let cid = current?.id
-        return ids.compactMap { id in snap.stations.first { $0.id == id } }
-            .filter { $0.id != cid }
+        return ids.compactMap { byId[$0] }.filter { $0.id != cid }
     }
 
     /// 分组显示名，与主 App 口径一致（空分组归为“其它”）。

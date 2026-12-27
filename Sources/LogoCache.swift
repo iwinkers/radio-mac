@@ -11,6 +11,9 @@ final class LogoCache {
 
     /// 内存缓存位图的最大边长（显示尺寸 2x 左右，兼顾大图标），超出部分在解码时降采样。
     private static let decodeSide = 256
+    /// 磁盘台标缓存容量兜底：总量 / 文件数超过上限后，按最后访问时间最旧优先淘汰。
+    private static let maxDiskBytes: Int = 200 * 1024 * 1024
+    private static let maxDiskFiles = 6000
 
     private let memory = NSCache<NSString, NSImage>()
     private let diskDir: URL
@@ -117,16 +120,37 @@ final class LogoCache {
         }
     }
 
-    /// 同步清理磁盘缓存：只保留当前仍在使用的台标，其余一律删除。
+    /// 同步清理磁盘缓存：先删除不再被引用的台标；总量/文件数仍超上限时，按最旧访问时间 LRU 淘汰。
     func sync(keeping urls: [String]) {
         let keepKeys = Set(urls.compactMap { normalizedKey($0) })
         let keepHashes = Set(keepKeys.map { fileURL(for: $0).lastPathComponent })
         ioQueue.async {
             guard let files = try? FileManager.default.contentsOfDirectory(
                 at: self.diskDir, includingPropertiesForKeys: nil) else { return }
+            var entries: [(url: URL, mtime: Date, size: Int)] = []
+            var total = 0
             for file in files {
-                if !keepHashes.contains(file.lastPathComponent) {
-                    try? FileManager.default.removeItem(at: file)
+                let attrs = try? FileManager.default.attributesOfItem(atPath: file.path)
+                let mtime = attrs?[.modificationDate] as? Date ?? .distantPast
+                let size = attrs?[.size] as? Int ?? 0
+                entries.append((file, mtime, size))
+                total += size
+            }
+            // 先清掉已不在使用的台标。
+            var alive = entries
+            for e in entries where !keepHashes.contains(e.url.lastPathComponent) {
+                try? FileManager.default.removeItem(at: e.url)
+                total -= e.size
+                alive.removeAll { $0.url == e.url }
+            }
+            // 容量兜底：仍超限时按最旧优先淘汰（含在用台标，下次进入会重新下载）。
+            if total > Self.maxDiskBytes || alive.count > Self.maxDiskFiles {
+                let oldest = alive.sorted { $0.mtime < $1.mtime }
+                for e in oldest {
+                    if total <= Self.maxDiskBytes && alive.count <= Self.maxDiskFiles { break }
+                    try? FileManager.default.removeItem(at: e.url)
+                    total -= e.size
+                    alive.removeAll { $0.url == e.url }
                 }
             }
         }

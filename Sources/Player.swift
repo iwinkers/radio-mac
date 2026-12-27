@@ -15,8 +15,13 @@ final class PlayerManager: ObservableObject {
 
     private var player: AVPlayer?
     private var statusObs: NSKeyValueObservation?
+    private var stallObs: NSKeyValueObservation?
+    /// 缓冲卡死兜底任务：缓冲长时间不恢复时重建播放项。
+    private var stallTask: DispatchWorkItem?
     /// 同一台播放失败后的自动重试次数（最多重试一次，避免源不可用时死循环）。
     private var retryCount = 0
+    /// 缓冲判定为卡死的等待时长（秒）：超时仍未恢复才重试。
+    private static let stallTimeout: TimeInterval = 6
 
     func play(_ station: RadioStation) {
         stop()
@@ -41,16 +46,24 @@ final class PlayerManager: ObservableObject {
         recent.removeAll { $0 == station.id }
         recent.insert(station.id, at: 0)
         if recent.count > 20 { recent = Array(recent.prefix(20)) }
-        let hex = PlaybackStore.accentHex(for: logoCachedData(station))
-        PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent, accentHex: hex)
+        // 先落播放状态；台标主色放后台读盘解码后异步回填，避免起播主线程同步 IO/解码。
+        PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent, accentHex: nil)
+        Task.detached { [weak self] in
+            let hex = PlaybackStore.accentHex(for: Self.logoData(station))
+            await MainActor.run {
+                guard let self, self.current?.id == station.id else { return }
+                PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent, accentHex: hex)
+            }
+        }
     }
 
-    /// 观察 item 状态：失败时自动重建重试一次，仍失败再报错。
+    /// 观察 item 状态：失败或缓冲卡死时自动重建重试一次，仍失败再报错。
     private func observe(item: AVPlayerItem) {
         statusObs = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self else { return }
                 if item.status == .failed {
+                    self.cancelStallCheck()
                     if self.retryCount < 1 {
                         self.retryCount += 1
                         self.retryPlay()
@@ -62,12 +75,45 @@ final class PlayerManager: ObservableObject {
                 }
             }
         }
+        stallObs = item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if item.isPlaybackBufferEmpty {
+                    self.scheduleStallCheck(item: item)
+                } else {
+                    self.cancelStallCheck()
+                }
+            }
+        }
+    }
+
+    /// 缓冲进入空状态后挂一个延迟判定；超时仍卡住则重建播放项。
+    private func scheduleStallCheck(item: AVPlayerItem) {
+        cancelStallCheck()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isPlaying, self.retryCount < 1 else { return }
+                if item.isPlaybackBufferEmpty || self.player?.rate == 0 {
+                    self.retryCount += 1
+                    self.retryPlay()
+                }
+            }
+        }
+        stallTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.stallTimeout, execute: work)
+    }
+
+    private func cancelStallCheck() {
+        stallTask?.cancel()
+        stallTask = nil
     }
 
     /// 用当前选中台重建播放项重试一次。
     private func retryPlay() {
         guard let st = current, let url = URL(string: st.url) else { return }
         statusObs?.invalidate()
+        stallObs?.invalidate()
+        cancelStallCheck()
         let item = AVPlayerItem(url: url)
         let p = AVPlayer(playerItem: item)
         p.volume = volume
@@ -76,8 +122,8 @@ final class PlayerManager: ObservableObject {
         p.play()
     }
 
-    /// 读取本地台标缓存原图，用于计算按钮主色。
-    private func logoCachedData(_ station: RadioStation) -> Data? {
+    /// 读取本地台标缓存原图，用于计算按钮主色；在后台线程调用。
+    private nonisolated static func logoData(_ station: RadioStation) -> Data? {
         let key = station.logo.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty, let url = URL(string: key) else { return nil }
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
@@ -109,6 +155,9 @@ final class PlayerManager: ObservableObject {
     func stop() {
         statusObs?.invalidate()
         statusObs = nil
+        stallObs?.invalidate()
+        stallObs = nil
+        cancelStallCheck()
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil

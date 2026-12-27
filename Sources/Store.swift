@@ -21,8 +21,15 @@ final class RadioStore: ObservableObject {
     private var remoteCache: [String: (programs: [ProgramItem], expires: Date)] = [:]
     private var remoteInflight = Set<String>()
     private let remoteTTL: TimeInterval = 3600
+    /// 远程节目单失败后的退避时长（秒）：期间不再重试同一台。
+    private static let remoteFailTTL: TimeInterval = 300
     /// 解析后的节目单缓存（按 station.id）；stations / epg / 远程节目单变化时失效。
     private var programCache: [String: [ProgramItem]] = [:]
+    /// 派生列表缓存：favStations / orderedFavStations 在 favs/favOrder/stations 变化时失效。
+    private var favCache: [RadioStation]?
+    private var orderedFavCache: [RadioStation]?
+    /// 远程节目单失败退避：key 为 station.id，值为允许下次重试的时间点。
+    private var remoteFail: [String: Date] = [:]
     /// 发现页两段结果缓存的版本号；stations / epg / 远程节目单变化时递增使旧缓存失效。
     private var discoverVersion = 0
     private struct DiscoverCache {
@@ -161,6 +168,7 @@ final class RadioStore: ObservableObject {
         favs.formUnion(remote.favs)
         favOrder = mergeFavOrder(local: favOrder, remote: remote.favOrder)
         subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
+        invalidateDerived()
         refreshLogoCache()
         save()
     }
@@ -209,6 +217,7 @@ final class RadioStore: ObservableObject {
             favs.formUnion(remote.favs)
             favOrder = mergeFavOrder(local: favOrder, remote: remote.favOrder)
             subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
+            invalidateDerived()
             refreshLogoCache()
             save()
         }
@@ -257,6 +266,7 @@ final class RadioStore: ObservableObject {
             stations.removeAll { $0.subId == sub.id }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
+            invalidateDerived()
             rebuildSearchKeys()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
@@ -284,7 +294,20 @@ final class RadioStore: ObservableObject {
     }
 
     func refreshAll() async {
-        for sub in subs { await refreshSub(sub) }
+        let all = subs
+        // 分批并发刷新：每批最多 3 个源并发拉取网络，批内 MainActor 合并段保持原子；
+        // 批与批之间串行，避免过多并发连接压垮网络与源站。
+        let batchSize = 3
+        var i = 0
+        while i < all.count {
+            let batch = Array(all[i..<min(i + batchSize, all.count)])
+            await withTaskGroup(of: Void.self) { group in
+                for sub in batch {
+                    group.addTask { await self.refreshSub(sub) }
+                }
+            }
+            i += batchSize
+        }
     }
 
     // MARK: 本地文件导入
@@ -325,6 +348,7 @@ final class RadioStore: ObservableObject {
             stations.removeAll { $0.subId == subId }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
+            invalidateDerived()
             rebuildSearchKeys()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
@@ -357,6 +381,7 @@ final class RadioStore: ObservableObject {
         subs.removeAll { $0.id == sub.id }
         stations.removeAll { $0.subId == sub.id }
         invalidateProgramCache()
+        invalidateDerived()
         rebuildSearchKeys()
         save()
         refreshLogoCache()
@@ -386,12 +411,14 @@ final class RadioStore: ObservableObject {
             favs.insert(station.id)
             if !favOrder.contains(station.id) { favOrder.append(station.id) }
         }
+        invalidateDerived()
         save()
     }
 
     /// 手动拖拽调整收藏顺序。
     func moveFav(from source: IndexSet, to destination: Int) {
         favOrder.move(fromOffsets: source, toOffset: destination)
+        invalidateDerived()
         save()
     }
 
@@ -425,16 +452,23 @@ final class RadioStore: ObservableObject {
     }
 
     var favStations: [RadioStation] {
-        stations.filter { favs.contains($0.id) }
+        if let favCache { return favCache }
+        let v = stations.filter { favs.contains($0.id) }
+        self.favCache = v
+        return v
     }
 
     /// 收藏电台：按 favOrder 手动顺序返回，未进入顺序的新收藏排到末尾。
     var orderedFavStations: [RadioStation] {
+        if let orderedFavCache { return orderedFavCache }
         let fav = favStations
         let byId = Dictionary(uniqueKeysWithValues: fav.map { ($0.id, $0) })
+        let orderSet = Set(favOrder)
         let ordered = favOrder.compactMap { byId[$0] }
-        let tail = fav.filter { !favOrder.contains($0.id) }
-        return ordered + tail
+        let tail = fav.filter { !orderSet.contains($0.id) }
+        let v = ordered + tail
+        self.orderedFavCache = v
+        return v
     }
 
     func grouped(_ list: [RadioStation]) -> [(name: String, items: [RadioStation])] {
@@ -453,12 +487,13 @@ final class RadioStore: ObservableObject {
     /// 发现页「新鲜上线」：优先展示源站标记为新上线的电台，不足时补其余电台。
     func latestStations(_ count: Int = 12) -> [RadioStation] {
         func key(_ s: RadioStation) -> String { s.tvgId.isEmpty ? s.url : s.tvgId }
-        let hit = stations.filter { freshIds.contains(key($0)) }
-        guard hit.count < count else { return Array(hit.prefix(count)) }
-        var result = hit
-        let rest = stations.filter { !freshIds.contains(key($0)) }
-        result.append(contentsOf: rest.prefix(count - hit.count))
-        return result
+        var hit: [RadioStation] = []
+        var rest: [RadioStation] = []
+        for s in stations {
+            if freshIds.contains(key(s)) { hit.append(s) } else { rest.append(s) }
+        }
+        if hit.count >= count { return Array(hit.prefix(count)) }
+        return hit + Array(rest.prefix(count - hit.count))
     }
 
     /// 发现页每个分段最多展示的电台数。
@@ -515,10 +550,18 @@ final class RadioStore: ObservableObject {
     /// stations / epg 整体变化后清空节目单解析缓存。
     private func invalidateProgramCache() { programCache.removeAll(); discoverVersion += 1 }
 
+    /// favs / favOrder / stations 变化后清空派生列表缓存。
+    private func invalidateDerived() {
+        favCache = nil
+        orderedFavCache = nil
+    }
+
     /// 惰性拉取单台远程节目单（带 TTL 缓存与并发去重），失败静默不影响列表。
     func ensureRemoteEPG(for station: RadioStation) {
         guard let schema = station.epgSchema, !schema.url.isEmpty else { return }
         let key = station.id
+        // 失败退避期内不再重试，避免发现页反复进入时对同一台持续打失败接口。
+        if let failUntil = remoteFail[key], failUntil > Date() { return }
         if let cached = remoteCache[key], cached.expires > Date() {
             if remotePrograms[key] != cached.programs {
                 remotePrograms[key] = cached.programs
@@ -535,6 +578,7 @@ final class RadioStore: ObservableObject {
                 await MainActor.run {
                     guard let self else { return }
                     self.remoteCache[key] = (progs, Date().addingTimeInterval(self.remoteTTL))
+                    self.remoteFail.removeValue(forKey: key)
                     self.remotePrograms[key] = progs
                     self.programCache.removeValue(forKey: key)
                     self.discoverVersion += 1
@@ -542,7 +586,11 @@ final class RadioStore: ObservableObject {
                     self.save()
                 }
             } catch {
-                await MainActor.run { self?.remoteInflight.remove(key) }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.remoteFail[key] = Date().addingTimeInterval(Self.remoteFailTTL)
+                    self.remoteInflight.remove(key)
+                }
             }
         }
     }
