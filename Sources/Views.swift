@@ -828,7 +828,7 @@ struct StationCard: View {
 
 // MARK: - 广播页（订阅电台）
 
-/// 广播页宫格画廊卡片：台标在上，名称/节目副标题在下，右上角收藏星。
+/// 广播页宫格画廊卡片：台标在上，名称/地区在下，无卡片底色块，左对齐（对标发现页横向卡片样式）。
 struct StationGridCard: View {
     let station: RadioStation
     let playing: Bool
@@ -839,53 +839,27 @@ struct StationGridCard: View {
     @EnvironmentObject private var store: RadioStore
 
     private var subtitle: String {
-        let br = station.bitrate.trimmingCharacters(in: .whitespaces)
-        let bitratePart = (br.isEmpty || br == "0") ? "" : br + " kbps"
-        return [station.codec, bitratePart, station.tags]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private var epgCur: String {
-        let (cur, _) = store.currentNext(for: station)
-        return cur.map { "正在播放：\($0.title)" } ?? ""
-    }
-
-    private var epgNext: String {
-        let (_, next) = store.currentNext(for: station)
-        return next.map { "接着：\($0.title)" } ?? ""
+        let region = station.tags.trimmingCharacters(in: .whitespaces)
+        return region.isEmpty ? station.group : region
     }
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .center, spacing: 8) {
-                LogoView(url: station.logo, size: 84, showsBackground: false)
-                VStack(alignment: .center, spacing: 3) {
+            VStack(alignment: .leading, spacing: 8) {
+                LogoView(url: station.logo, size: 100, showsBackground: true)
+                VStack(alignment: .leading, spacing: 3) {
                     Text(station.name)
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(2)
                         .lineSpacing(2)
-                        .multilineTextAlignment(.center)
                         .foregroundStyle(playing ? Color.accentColor : .primary)
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    if !epgCur.isEmpty {
-                        Text(epgCur).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
-                    }
-                    if !epgNext.isEmpty {
-                        Text(epgNext).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
-                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, minHeight: 188, alignment: .top)
-            .background(.regularMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.quaternary, lineWidth: 0.8)
-            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .buttonStyle(.plain)
         .focusable(false)
