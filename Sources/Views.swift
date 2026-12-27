@@ -1512,7 +1512,7 @@ struct LogoView: View {
     @State private var image: NSImage?
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 12)
+        RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
             .fill(showsBackground ? Color.white : Color.clear)
             .frame(width: size, height: size)
             .overlay {
@@ -1527,7 +1527,7 @@ struct LogoView: View {
                     placeholder
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
             .onAppear {
                 guard image == nil else { return }
                 if let cached = LogoCache.shared.cachedImage(for: url) {
