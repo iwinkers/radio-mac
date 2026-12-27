@@ -968,34 +968,26 @@ struct RadioTabView: View {
         store.activeFilter = store.subs.first?.id ?? "all"
     }
 
-    /// 订阅源切换：两段原生 Button 直接赋值。注意顶部必须留出间距、避开透明标题栏/工具栏的
-    /// 命中带：控件贴顶时鼠标点击会被标题栏命中区吃掉（AX 动作正常、真人/鼠标点不中）。
+    /// 各订阅源电台数量：body 内预计算一次，标签内查表 O(1)，避免每个按钮 label 全量过滤。
+    private var subCount: [String: Int] {
+        var dict: [String: Int] = [:]
+        for s in store.stations { dict[s.subId, default: 0] += 1 }
+        return dict
+    }
+
+    /// 订阅源切换：系统原生分段控件（NSSegmentedControl），选中态与材料由系统渲染；
+    /// 顶部保留间距，避开透明标题栏/工具栏的命中带。
     private var chips: some View {
-        HStack(spacing: 10) {
+        Picker("订阅源", selection: $store.activeFilter) {
             ForEach(store.subs) { sub in
-                let selected = store.activeFilter == sub.id
-                Button {
-                    store.activeFilter = sub.id
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(sub.name)
-                        Text("\(store.stations.filter { $0.subId == sub.id }.count)")
-                            .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
-                    }
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(selected ? Color.white : Color.primary)
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, 9)
-                .padding(.horizontal, 14)
-                .background {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(selected ? Color.accentColor : Color(NSColor.controlBackgroundColor))
-                }
+                Text("\(sub.name)  \(subCount[sub.id] ?? 0)")
+                    .tag(sub.id)
             }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .font(.system(size: 15, weight: .medium))
+        .frame(height: 38)
         .padding(.horizontal, 16)
         .padding(.top, 16)
     }
