@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.14.1"
+    private let appVersion = "1.14.2"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -22,10 +22,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return screens.contains { $0.intersects(frame) }
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        // 按偏好决定是否隐藏程序坞图标（菜单栏常驻模式）
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // 先以 prohibited 过渡：避免系统按默认 regular 先在程序坞渲染图标、再被运行时策略移除导致的闪现/残留。
+        NSApp.setActivationPolicy(.prohibited)
+    }
+
+    /// 按偏好重套激活策略；深链接等唤起路径可能把策略重置回默认，需重新对齐。
+    private func applyDockPreference() {
         let hideDock = UserDefaults.standard.bool(forKey: StatusBarController.hideDockKey)
         NSApp.setActivationPolicy(hideDock ? .accessory : .regular)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // 按偏好决定是否隐藏程序坞图标（菜单栏常驻模式）
+        applyDockPreference()
         NSApp.activate(ignoringOtherApps: true)
 
         PlaybackStore.reconcile()
@@ -177,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        applyDockPreference()
         urls.forEach { url in
             DispatchQueue.main.async { self.open(url) }
         }

@@ -18,6 +18,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         UserDefaults.standard.bool(forKey: Self.hideDockKey)
     }
 
+    /// 上次切换 Dock 策略的时间，用于防抖（Dock 显隐动画约百余毫秒，连点会残留两个图标）。
+    private var lastPolicyToggle = Date.distantPast
+
     override init() {
         player = PlayerManager.shared
         noise = NoiseEngine.shared
@@ -126,10 +129,19 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleHideDockIcon() {
+        // 防抖：Dock 显隐动画需要百余毫秒，快速连点可能残留两个图标。
+        guard Date().timeIntervalSince(lastPolicyToggle) > 0.15 else { return }
+        lastPolicyToggle = Date()
         let next = !hideDockIcon
         UserDefaults.standard.set(next, forKey: Self.hideDockKey)
         UserDefaults.standard.synchronize()
-        NSApp.setActivationPolicy(next ? .accessory : .regular)
+        applyDockPolicy(hidden: next)
+    }
+
+    /// 应用 Dock 显隐策略。切到 accessory 会把 App 去激活，需补一次激活以保持窗口焦点与键盘输入。
+    private func applyDockPolicy(hidden: Bool) {
+        NSApp.setActivationPolicy(hidden ? .accessory : .regular)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func showMainWindow() {
