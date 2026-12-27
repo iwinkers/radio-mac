@@ -118,10 +118,18 @@ struct RootView: View {
 struct SidebarView: View {
     @EnvironmentObject private var store: RadioStore
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var selection: SidebarTab?
     @Binding var search: String
     @FocusState private var searchFocused: Bool
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
+
+    /// 实底板颜色：深色取更沉的深炭、浅色取窗口底色；与材料拉开色差，避免滑杆两端看不出区别。
+    private var sidebarSolidColor: Color {
+        colorScheme == .dark
+            ? Color(NSColor(red: 0.085, green: 0.085, blue: 0.095, alpha: 1))
+            : Color(NSColor.windowBackgroundColor)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -133,8 +141,12 @@ struct SidebarView: View {
         }
         .background(
             ZStack {
+                // 底层玻璃材料：实底程度越高越淡出，让桌面不再透进来
                 SidebarMaterial()
-                Color(.windowBackgroundColor).opacity(sidebarOpacity)
+                    .opacity(1 - sidebarOpacity)
+                // 实色板：随实底程度显现，盖住材料透出的桌面/壁纸
+                sidebarSolidColor
+                    .opacity(sidebarOpacity)
             }
             .ignoresSafeArea(.container, edges: .top)
         )

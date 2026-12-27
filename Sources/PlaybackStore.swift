@@ -38,18 +38,40 @@ enum PlaybackStore {
     }
 
     /// 启动兜底：旧快照可能丢失 currentId（停止/重启后），若有最近收听记录则补回第一条，
-    /// 让主 App 与 Widget 都能定位到最近电台。
+    /// 让主 App 与 Widget 都能定位到最近电台。主 App 进程同时兜底同步主快照到容器并刷新时间线。
     static func reconcile() {
         let existing = load()
-        guard existing.currentId == nil, let recent = existing.recentIds?.first else { return }
-        let state = PlaybackState(currentId: recent, isPlaying: false,
-                                  recentIds: existing.recentIds, accentHex: existing.accentHex)
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        try? data.write(to: fileURL, options: .atomic)
-        if Bundle.main.bundleIdentifier != widgetBundleID {
-            try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
-            try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
+        if existing.currentId == nil, let recent = existing.recentIds?.first {
+            let state = PlaybackState(currentId: recent, isPlaying: false,
+                                      recentIds: existing.recentIds, accentHex: existing.accentHex)
+            guard let data = try? JSONEncoder().encode(state) else { return }
+            try? data.write(to: fileURL, options: .atomic)
+            if Bundle.main.bundleIdentifier != widgetBundleID {
+                try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
+                try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
+            }
         }
+        if Bundle.main.bundleIdentifier != widgetBundleID {
+            syncSnapshotToContainer()
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    /// 把主 App 的 radio.json 兜底复制到小组件容器 Documents（容器缺失或主快照更新时覆盖），
+    /// 避免重装/清空容器后小组件读不到主快照。
+    static func syncSnapshotToContainer() {
+        let fm = FileManager.default
+        let mainSnap = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("电台", isDirectory: true)
+            .appendingPathComponent("radio.json")
+        guard fm.fileExists(atPath: mainSnap.path) else { return }
+        try? fm.createDirectory(at: containerDocs, withIntermediateDirectories: true)
+        let target = containerDocs.appendingPathComponent("radio.json")
+        let mainMtime = (try? fm.attributesOfItem(atPath: mainSnap.path)[.modificationDate] as? Date) ?? .distantFuture
+        let targetMtime = (try? fm.attributesOfItem(atPath: target.path)[.modificationDate] as? Date) ?? .distantPast
+        guard !fm.fileExists(atPath: target.path) || mainMtime > targetMtime else { return }
+        try? fm.removeItem(at: target)
+        try? fm.copyItem(at: mainSnap, to: target)
     }
 
     static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil,
