@@ -1400,14 +1400,6 @@ struct SubscriptionRowView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color.secondary.opacity(0.14))
-                .frame(width: 42, height: 42)
-                .overlay {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
             VStack(alignment: .leading, spacing: 3) {
                 Text(sub.name).font(.headline).lineLimit(1)
                 Text(statusText).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
