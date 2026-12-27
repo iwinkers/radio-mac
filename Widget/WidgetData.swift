@@ -72,7 +72,9 @@ struct WidgetData {
         }
 
         var snapshot: RadioSnapshot?
-        if let d = read("radio.json") {
+        // 优先读主 App 写出的精简快照 widget.json（仅含当前/最近/收藏台）；
+        // 缺失或解码失败时兜底全量 radio.json，保证旧版本/容器未刷新也能显示。
+        if let d = read("widget.json") ?? read("radio.json") {
             snapshot = try? JSONDecoder().decode(RadioSnapshot.self, from: d)
         }
 

@@ -41,6 +41,11 @@ final class RadioStore: ObservableObject {
     private var pushTask: Task<Void, Never>?
     private var remoteMtime: Date?
     private var pollTimer: Timer?
+    /// 防抖落盘任务：短时间内多次 save 合并为一次后台编码写盘。
+    private var persistTask: Task<Void, Never>?
+    private let persistDebounceNs: UInt64 = 1_200_000_000
+    /// 预编译的小写搜索字段（按 station.id），避免每次按键重复拼接转小写。
+    private var searchKeys: [String: String] = [:]
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -75,6 +80,7 @@ final class RadioStore: ObservableObject {
         epg = snap.epg
         remotePrograms = snap.remotePrograms ?? [:]
         refreshLogoCache()
+        rebuildSearchKeys()
     }
 
     /// 后台预取当前所有台标，并清理已不再被引用的台标缓存。
@@ -85,13 +91,62 @@ final class RadioStore: ObservableObject {
     }
 
     private func save() {
-        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), favOrder: favOrder, freshIds: Array(freshIds), epg: epg, remotePrograms: remotePrograms)
-        guard let data = try? JSONEncoder().encode(snap) else { return }
-        try? data.write(to: dbURL)
-        // 同步一份到小组件容器 Documents，供沙盒内桌面小组件读取
-        try? FileManager.default.createDirectory(at: PlaybackStore.containerDocs, withIntermediateDirectories: true)
-        try? data.write(to: PlaybackStore.containerDocs.appendingPathComponent("radio.json"), options: .atomic)
         scheduleCloudPush()
+        // 防抖：合并短时间内连续的收藏切换/远程单到达等落盘请求，编码与写盘都放后台。
+        persistTask?.cancel()
+        persistTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: persistDebounceNs)
+            guard !Task.isCancelled, let self else { return }
+            await self.persist()
+        }
+    }
+
+    /// 退出/切换前兜底：立即落掉待写盘内容，不再走防抖。
+    func flushPersist() async {
+        persistTask?.cancel()
+        await persist()
+    }
+
+    /// 进程退出时同步兜底落盘（WillTerminate 来不及等待后台任务）。
+    func persistNowSync() {
+        persistTask?.cancel()
+        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs),
+                                 favOrder: favOrder, freshIds: Array(freshIds),
+                                 epg: epg, remotePrograms: remotePrograms)
+        writeSnapshotsToDisk(snap, makeWidgetSnapshot(), mainURL: dbURL, docs: PlaybackStore.containerDocs)
+    }
+
+    /// 在后台队列完成全量编码与两份文件写盘，主线程只做值拷贝。
+    private func persist() async {
+        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs),
+                                 favOrder: favOrder, freshIds: Array(freshIds),
+                                 epg: epg, remotePrograms: remotePrograms)
+        let widgetSnap = makeWidgetSnapshot()
+        let mainURL = dbURL
+        let docs = PlaybackStore.containerDocs
+        await Task.detached {
+            // 值类型已跨进 detached；编码与 IO 都在后台完成。
+            writeSnapshotsToDisk(snap, widgetSnap, mainURL: mainURL, docs: docs)
+        }.value
+    }
+
+    /// 精简 Widget 快照：只保留组件会引用的电台（当前台、最近收听、收藏），节目单库与远程单保留。
+    private func makeWidgetSnapshot() -> RadioSnapshot {
+        let pb = PlaybackStore.load()
+        var ids = Set(favs)
+        if let c = pb.currentId { ids.insert(c) }
+        if let rec = pb.recentIds { ids.formUnion(rec) }
+        let kept = stations.filter { ids.contains($0.id) }
+        return RadioSnapshot(subs: [], stations: kept, favs: Array(favs),
+                             favOrder: favOrder, freshIds: nil,
+                             epg: epg, remotePrograms: remotePrograms)
+    }
+
+    /// 重建预编译搜索字段；stations 整体替换后调用。
+    private func rebuildSearchKeys() {
+        searchKeys = stations.reduce(into: [:]) { dict, s in
+            dict[s.id] = (s.name + " " + s.group + " " + s.tags).lowercased()
+        }
     }
 
     // MARK: iCloud 同步
@@ -202,6 +257,7 @@ final class RadioStore: ObservableObject {
             stations.removeAll { $0.subId == sub.id }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
+            rebuildSearchKeys()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
 
@@ -269,6 +325,7 @@ final class RadioStore: ObservableObject {
             stations.removeAll { $0.subId == subId }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
+            rebuildSearchKeys()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
             refreshLogoCache()
 
@@ -300,6 +357,7 @@ final class RadioStore: ObservableObject {
         subs.removeAll { $0.id == sub.id }
         stations.removeAll { $0.subId == sub.id }
         invalidateProgramCache()
+        rebuildSearchKeys()
         save()
         refreshLogoCache()
     }
@@ -352,7 +410,7 @@ final class RadioStore: ObservableObject {
                 }
             }
             guard q.isEmpty else {
-                return (s.name + " " + s.group + " " + s.tags).lowercased().contains(q)
+                return searchKeys[s.id]?.contains(q) ?? false
             }
             return true
         }
@@ -362,7 +420,7 @@ final class RadioStore: ObservableObject {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return [] }
         return stations.filter {
-            ($0.name + " " + $0.group + " " + $0.tags).lowercased().contains(q)
+            searchKeys[$0.id]?.contains(q) ?? false
         }
     }
 
@@ -512,6 +570,24 @@ final class RadioStore: ObservableObject {
 
     private func hostName(_ url: String) -> String {
         URL(string: url)?.host ?? "未命名订阅"
+    }
+}
+
+/// 非 MainActor 隔离的落盘函数，供后台 detached 任务直接编码写盘，避免主线程阻塞。
+private func writeSnapshotsToDisk(_ snap: RadioSnapshot, _ widget: RadioSnapshot, mainURL: URL, docs: URL) {
+    let fm = FileManager.default
+    func write(_ data: Data, _ url: URL, atomic: Bool) {
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: atomic ? .atomic : [])
+    }
+    if let full = try? JSONEncoder().encode(snap) {
+        write(full, mainURL, atomic: false)
+        write(full, docs.appendingPathComponent("radio.json"), atomic: true)
+    }
+    if let mini = try? JSONEncoder().encode(widget) {
+        let widgetName = "widget.json"
+        write(mini, docs.appendingPathComponent(widgetName), atomic: true)
+        write(mini, mainURL.deletingLastPathComponent().appendingPathComponent(widgetName), atomic: true)
     }
 }
 

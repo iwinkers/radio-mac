@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.13.67"
+    private let appVersion = "1.13.68"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 退出前主动落盘一次
     func applicationWillTerminate(_ notification: Notification) {
         saveMainWindowFrame()
+        RadioStore.shared.persistNowSync()
         NoiseEngine.shared.stop()
         SleepTimer.shared.cancel()
     }

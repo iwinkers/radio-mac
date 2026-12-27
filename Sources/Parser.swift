@@ -131,7 +131,7 @@ enum ListParser {
                     name: name,
                     url: "", logo: a["tvg-logo"] ?? "",
                     group: a["group-title"] ?? extGrp,
-                    tags: "", codec: "", bitrate: "", homepage: "", programs: [])
+                    tags: "", codec: "", bitrate: "", programs: [])
                 continue
             }
             if line.hasPrefix("#") { continue }
@@ -167,7 +167,7 @@ enum ListParser {
             stations.append(RadioStation(
                 id: "\(subId)#\(i)", subId: subId, tvgId: "",
                 name: e["title"] ?? "未命名电台", url: url, logo: "",
-                group: "", tags: "", codec: "", bitrate: "", homepage: "", programs: []))
+                group: "", tags: "", codec: "", bitrate: "", programs: []))
             i += 1
         }
         return (stations, "", [])
@@ -183,7 +183,7 @@ enum ListParser {
             RadioStation(id: "\(subId)#\(i)", subId: subId, tvgId: "",
                          name: t.title.isEmpty ? "未命名电台" : t.title,
                          url: t.location, logo: t.image, group: delegate.playlistTitle,
-                         tags: "", codec: "", bitrate: "", homepage: "", programs: [])
+                         tags: "", codec: "", bitrate: "", programs: [])
         }
         return (stations, "", [])
     }
@@ -198,7 +198,7 @@ enum ListParser {
             RadioStation(id: "\(subId)#\(i)", subId: subId, tvgId: "",
                          name: t.title.isEmpty ? "未命名电台" : t.title,
                          url: t.location, logo: "", group: "",
-                         tags: "", codec: "", bitrate: "", homepage: "", programs: [])
+                         tags: "", codec: "", bitrate: "", programs: [])
         }
         return (stations, "", [])
     }
@@ -265,7 +265,7 @@ enum ListParser {
             if let h = api["headers"] as? [String: Any] {
                 for (k, v) in h { if !(v is NSNull) { headers[k] = String(describing: v) } }
             }
-            epgSchema = RemoteEPG(
+            let schema = RemoteEPG(
                 url: apiStr("url"),
                 method: apiStr("method").isEmpty ? "GET" : apiStr("method"),
                 body: apiStr("body"),
@@ -278,6 +278,8 @@ enum ListParser {
                 stop: apiStr("stop"),
                 datePath: apiStr("date_path"),
                 timezone: apiStr("time_zone"))
+            // 未配有效接口地址时不落盘空结构，避免快照膨胀
+            if !schema.isEmpty { epgSchema = schema }
         }
         return RadioStation(
             id: tvgId.isEmpty ? "\(subId)#\(index)#\(url)" : tvgId,
@@ -290,7 +292,6 @@ enum ListParser {
             tags: tags,
             codec: codec,
             bitrate: bitrate,
-            homepage: pick(["homepage","homepage_url","website"]),
             programs: programs,
             epgSchema: epgSchema)
     }

@@ -67,17 +67,19 @@ enum PlaybackStore {
     /// 避免重装/清空容器后小组件读不到主快照。
     static func syncSnapshotToContainer() {
         let fm = FileManager.default
-        let mainSnap = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("电台", isDirectory: true)
-            .appendingPathComponent("radio.json")
-        guard fm.fileExists(atPath: mainSnap.path) else { return }
         try? fm.createDirectory(at: containerDocs, withIntermediateDirectories: true)
-        let target = containerDocs.appendingPathComponent("radio.json")
-        let mainMtime = (try? fm.attributesOfItem(atPath: mainSnap.path)[.modificationDate] as? Date) ?? .distantFuture
-        let targetMtime = (try? fm.attributesOfItem(atPath: target.path)[.modificationDate] as? Date) ?? .distantPast
-        guard !fm.fileExists(atPath: target.path) || mainMtime > targetMtime else { return }
-        try? fm.removeItem(at: target)
-        try? fm.copyItem(at: mainSnap, to: target)
+        for name in ["radio.json", "widget.json"] {
+            let mainSnap = base.appendingPathComponent(name)
+            guard fm.fileExists(atPath: mainSnap.path) else { continue }
+            let target = containerDocs.appendingPathComponent(name)
+            let mainMtime = (try? fm.attributesOfItem(atPath: mainSnap.path)[.modificationDate] as? Date) ?? .distantFuture
+            let targetMtime = (try? fm.attributesOfItem(atPath: target.path)[.modificationDate] as? Date) ?? .distantPast
+            guard !fm.fileExists(atPath: target.path) || mainMtime > targetMtime else { continue }
+            try? fm.removeItem(at: target)
+            try? fm.copyItem(at: mainSnap, to: target)
+        }
     }
 
     static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil,
