@@ -24,8 +24,10 @@ struct NativeSegmentedControl: NSViewRepresentable {
         seg.target = context.coordinator
         seg.action = #selector(Coordinator.pick(_:))
         if let cell = seg.cell {
-            cell.font = NSFont.systemFont(ofSize: 16, weight: .medium)
+            cell.font = NSFont.systemFont(ofSize: 18, weight: .semibold)
         }
+        seg.autoresizingMask = []
+        seg.frame.size = seg.fittingSize
         if let idx = items.firstIndex(where: { $0.id == selection }) {
             seg.selectedSegment = idx
         }
