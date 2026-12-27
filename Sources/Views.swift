@@ -937,6 +937,9 @@ struct StationGridView: View {
 struct RadioTabView: View {
     @EnvironmentObject private var store: RadioStore
     @State private var showEmpty = false
+    /// 本地持有当前选中订阅源，避免分段控件直接回写 EnvironmentObject 引发的重算抖动；
+    /// 选择变化后同步回 store，外部 activeFilter 变化时再回灌。
+    @State private var selected: String = ""
 
     var body: some View {
         let list = store.filteredStations()
@@ -959,7 +962,14 @@ struct RadioTabView: View {
         .contentMargins(.top, 20, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .navigationTitle("")
-        .onAppear { selectFirstSubscription() }
+        .onAppear {
+            selectFirstSubscription()
+            selected = store.subs.contains(where: { $0.id == store.activeFilter })
+                ? store.activeFilter : (store.subs.first?.id ?? "all")
+        }
+        .onChange(of: store.activeFilter) { _, nv in
+            if store.subs.contains(where: { $0.id == nv }) { selected = nv }
+        }
     }
 
     /// 进入广播页默认选中首个订阅源；仅当当前选中的源已失效（首次进入或被删）时回落首项，不覆盖用户已选。
@@ -975,21 +985,21 @@ struct RadioTabView: View {
         return dict
     }
 
-    /// 订阅源切换：系统原生分段控件（NSSegmentedControl），选中态与材料由系统渲染；
-    /// 顶部保留间距，避开透明标题栏/工具栏的命中带。
+    /// 订阅源切换：AppKit 原生分段控件（NSSegmentedControl），事件走 responder chain，
+    /// 不经过 SwiftUI 手势桥接，规避快速连续点击/与 ScrollView 滚动手势竞争时 mouseUp 丢失。
     private var chips: some View {
-        Picker("订阅源", selection: $store.activeFilter) {
-            ForEach(store.subs) { sub in
-                Text("\(sub.name)  \(subCount[sub.id] ?? 0)")
-                    .tag(sub.id)
+        NativeSegmentedControl(
+            selection: $selected,
+            items: store.subs.map { sub in
+                (id: sub.id, title: "\(sub.name)  \(subCount[sub.id] ?? 0)")
             }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .font(.system(size: 15, weight: .medium))
+        )
         .frame(height: 38)
         .padding(.horizontal, 16)
         .padding(.top, 16)
+        .onChange(of: selected) { _, nv in
+            store.activeFilter = nv
+        }
     }
     private var emptyState: some View {
         VStack(spacing: 12) {
