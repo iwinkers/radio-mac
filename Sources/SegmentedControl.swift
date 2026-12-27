@@ -12,13 +12,13 @@ struct NativeSegmentedControl: View {
         Picker("", selection: $selection) {
             ForEach(items, id: \.id) { item in
                 Text(item.title)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .tag(item.id)
             }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .frame(maxWidth: .infinity)
-        .frame(height: 44)
+        .frame(height: 52)
     }
 }

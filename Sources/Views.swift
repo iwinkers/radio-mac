@@ -995,7 +995,7 @@ struct RadioTabView: View {
                 (id: sub.id, title: "\(sub.name)  \(subCount[sub.id] ?? 0)")
             }
         )
-        .frame(height: 44)
+        .frame(height: 52)
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .onChange(of: selected) { _, nv in
