@@ -36,8 +36,6 @@ struct RootView: View {
     @EnvironmentObject private var player: PlayerManager
     @State private var selected: SidebarTab? = .radio
     @State private var search = ""
-    @State private var showAdd = false
-    @State private var showImport = false
 
     private var trimmedSearch: String {
         search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -75,8 +73,6 @@ struct RootView: View {
             }
             .background(GlassBackground().ignoresSafeArea())
         }
-        .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
-        .sheet(isPresented: $showImport) { ImportLocalSheet() }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onOpenURL { url in
             guard url.scheme == "youngmisterradio", url.host == "play" else { return }
@@ -106,7 +102,7 @@ struct RootView: View {
             case .discover: DiscoverTabView(selection: $selected)
             case .radio: RadioTabView()
             case .fav: FavTabView()
-            case .library: LibraryTabView(onImport: { showImport = true }, onAdd: { showAdd = true })
+            case .library: LibraryTabView()
             case .search: SearchTabView()
             }
         }
@@ -982,7 +978,7 @@ struct RadioTabView: View {
             Text("通过电台列表链接订阅，支持 M3U、PLS、XSPF、ASX 或 JSON，\n节目单可使用 XMLTV 或 JSON 格式。")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
             // 占位：订阅入口在「订阅源」页
-            Text("可在「订阅源」页添加或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
+            Text("在设置里添加订阅源或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(60)
@@ -1125,8 +1121,6 @@ struct LibraryTabView: View {
     @EnvironmentObject private var store: RadioStore
     @State private var editTarget: Subscription?
     @State private var deleteTarget: Subscription?
-    let onImport: () -> Void
-    let onAdd: () -> Void
 
     var body: some View {
         ScrollView {
@@ -1161,21 +1155,6 @@ struct LibraryTabView: View {
                 Text("订阅源 · \(store.subs.count)")
                     .font(.subheadline).fontWeight(.semibold)
                     .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Button { onImport() } label: {
-                    Label("导入本地", systemImage: "folder")
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 13, weight: .medium))
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .modifier(GlassCapsule())
-                Button { onAdd() } label: {
-                    Label("添加", systemImage: "plus")
-                }
-                .buttonStyle(.borderless)
-                .font(.system(size: 13, weight: .medium))
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .modifier(GlassCapsule())
             }
             .padding(.horizontal, 4)
             VStack(spacing: 12) {

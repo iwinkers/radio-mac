@@ -26,10 +26,12 @@ enum WindowAppearance {
     }
 }
 
-/// 设置页：目前只有「窗口背景」一项
+/// 设置页：窗口背景、侧栏透明度、订阅源导入/添加
 struct SettingsView: View {
     @AppStorage(WindowAppearance.key) private var opaqueBackground = false
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
+    @State private var showAdd = false
+    @State private var showImport = false
 
     private var opacityPercent: String {
         "\(Int((sidebarOpacity * 100).rounded()))%"
@@ -68,12 +70,39 @@ struct SettingsView: View {
                         .frame(width: 40, alignment: .trailing)
                 }
             }
+            Section {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("从链接添加电台列表，或导入本机的电台列表文件。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Button {
+                        showAdd = true
+                    } label: {
+                        Label("添加订阅源", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderless)
+                    Button {
+                        showImport = true
+                    } label: {
+                        Label("导入本地", systemImage: "folder")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            } header: {
+                Text("订阅源")
+            }
         }
         .formStyle(.grouped)
         .frame(width: 560)
         .onChange(of: opaqueBackground) { _, _ in
             WindowAppearance.applyToOpenWindows()
         }
+        .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
+        .sheet(isPresented: $showImport) { ImportLocalSheet() }
     }
 }
 
@@ -89,7 +118,7 @@ final class SettingsWindowController: NSObject {
             w.makeKeyAndOrderFront(nil)
             return
         }
-        let host = NSHostingController(rootView: SettingsView())
+        let host = NSHostingController(rootView: SettingsView().environmentObject(RadioStore.shared))
         let w = NSWindow(contentViewController: host)
         w.title = "设置"
         w.styleMask = [.titled, .closable]
