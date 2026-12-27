@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // MARK: - 侧边栏导航
 
 enum SidebarTab: String, CaseIterable, Identifiable {
-    case discover, radio, fav, library, search
+    case discover, radio, fav, noise, library, search
     var id: String { rawValue }
 
     var title: String {
@@ -13,6 +13,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .discover: "发现"
         case .radio: "广播"
         case .fav: "收藏"
+        case .noise: "白噪音"
         case .library: "订阅源"
         case .search: "资料库"
         }
@@ -23,6 +24,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .discover: "globe"
         case .radio: "dot.radiowaves.left.and.right"
         case .fav: "star.fill"
+        case .noise: "waveform"
         case .library: "list.star"
         case .search: "magnifyingglass"
         }
@@ -50,6 +52,7 @@ struct RootView: View {
         case .discover: return store.stations
         case .radio: return store.filteredStations()
         case .fav: return store.favStations
+        case .noise: return []
         case .library: return []
         case .search: return []
         }
@@ -102,6 +105,7 @@ struct RootView: View {
             case .discover: DiscoverTabView(selection: $selected)
             case .radio: RadioTabView()
             case .fav: FavTabView()
+            case .noise: NoiseTabView()
             case .library: LibraryTabView()
             case .search: SearchTabView()
             }
@@ -161,7 +165,7 @@ struct SidebarView: View {
 
     private func count(for tab: SidebarTab) -> Int {
         switch tab {
-        case .discover, .radio, .library, .search: return 0
+        case .discover, .radio, .noise, .library, .search: return 0
         case .fav: return store.favs.count
         }
     }
@@ -1112,6 +1116,77 @@ private struct FavRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
         .moveDisabled(!handleHover)
+    }
+}
+
+// MARK: - 白噪音页
+
+struct NoiseTabView: View {
+    @EnvironmentObject private var noise: NoiseEngine
+    @EnvironmentObject private var player: PlayerManager
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                Text("本地合成，无需联网，可持续循环播放。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
+                ForEach(NoiseType.allCases) { type in
+                    NoiseRow(type: type,
+                             playing: noise.active == type,
+                             onTap: { start(type) })
+                }
+            }
+            .padding(.bottom, 108)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .navigationTitle("")
+        .scrollContentBackground(.hidden)
+    }
+
+    private func start(_ type: NoiseType) {
+        player.stop()
+        noise.play(type)
+    }
+}
+
+private struct NoiseRow: View {
+    let type: NoiseType
+    let playing: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.12))
+                    .frame(width: 46, height: 46)
+                Image(systemName: type.systemImage)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(type.title)
+                    .font(.headline).lineLimit(1)
+                    .foregroundStyle(playing ? Color.accentColor : .primary)
+                Text(type.desc)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            Button { onTap() } label: {
+                Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 26))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
     }
 }
 
