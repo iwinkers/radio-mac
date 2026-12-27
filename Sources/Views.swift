@@ -1525,20 +1525,30 @@ struct LogoView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .onAppear {
-                guard image == nil else { return }
-                if let cached = LogoCache.shared.cachedImage(for: url) {
-                    image = cached
-                    opaque = Self.isOpaque(cached)
-                } else {
-                    LogoCache.shared.load(urlString: url) { img in
-                        if let img {
-                            image = img
-                            opaque = Self.isOpaque(img)
-                        }
-                    }
-                }
+            .onAppear { load() }
+            .onChange(of: url) { _, newURL in
+                // 复用单元格切台：清掉旧台标，按新 url 重新加载，避免旧图残留。
+                image = nil
+                load(newURL)
             }
+    }
+
+    private func load(_ target: String? = nil) {
+        let target = (target ?? self.url).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { image = nil; return }
+        if let cached = LogoCache.shared.cachedImage(for: target) {
+            image = cached
+            opaque = Self.isOpaque(cached)
+            return
+        }
+        LogoCache.shared.load(urlString: target) { [target] img in
+            DispatchQueue.main.async {
+                // 回调返回时 url 可能已切到别的台，丢弃过期图片，防止旧台标回填到新台。
+                guard self.url == target, let img else { return }
+                image = img
+                opaque = Self.isOpaque(img)
+            }
+        }
     }
 
     private static func isOpaque(_ img: NSImage) -> Bool {

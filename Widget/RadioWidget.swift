@@ -112,6 +112,7 @@ struct RadioWidgetView: View {
                     noiseView(title: noiseTitle)
                 } else if let station = data.current {
                     LogoView(data: data.logoImage(for: station), name: station.name, size: 112)
+                        .id(station.id)
                     let prog = data.currentNext(for: station)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .top, spacing: 12) {
@@ -177,6 +178,7 @@ struct RadioWidgetView: View {
                 Link(destination: URL(string: "youngmisterradio://play?id=\(station.id)")
                      ?? URL(string: "youngmisterradio://")!) {
                     LogoView(data: data.logoImage(for: station), name: station.name, size: 32)
+                        .id(station.id)
                 }
                 .buttonStyle(.plain)
             }
