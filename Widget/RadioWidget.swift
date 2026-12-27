@@ -28,7 +28,7 @@ struct RadioEntry: TimelineEntry {
 
 struct RadioProvider: TimelineProvider {
     func placeholder(in context: Context) -> RadioEntry {
-        RadioEntry(date: Date(), data: WidgetData(snapshot: nil, playback: nil))
+        RadioEntry(date: Date(), data: WidgetData(snapshot: nil, full: nil, playback: nil))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (RadioEntry) -> Void) {

@@ -53,7 +53,10 @@ enum WidgetTimeParse {
 // MARK: - Widget 数据装载
 
 struct WidgetData {
+    /// 精简快照 widget.json（仅当前/最近/收藏台）。
     let snapshot: RadioSnapshot?
+    /// 全量快照 radio.json 兜底：切台/起播后精简快照尚未补进新台时，从这里补台，避免当前台落空成空态。
+    let full: RadioSnapshot?
     let playback: PlaybackState?
 
     static func load() -> WidgetData {
@@ -72,19 +75,46 @@ struct WidgetData {
             return nil
         }
 
-        var snapshot: RadioSnapshot?
-        // 优先读主 App 写出的精简快照 widget.json（仅含当前/最近/收藏台）；
-        // 缺失或解码失败时兜底全量 radio.json，保证旧版本/容器未刷新也能显示。
-        if let d = read("widget.json") ?? read("radio.json") {
-            snapshot = try? JSONDecoder().decode(RadioSnapshot.self, from: d)
-        }
-
         var playback: PlaybackState?
         if let d = read("playback.json") {
             playback = try? JSONDecoder().decode(PlaybackState.self, from: d)
         }
 
-        return WidgetData(snapshot: snapshot, playback: playback)
+        var widget: RadioSnapshot?
+        if let d = read("widget.json") {
+            widget = try? JSONDecoder().decode(RadioSnapshot.self, from: d)
+        }
+
+        // 全量快照按需解码：精简快照已覆盖当前/最近/收藏台时，不碰体积大的 radio.json；
+        // 仅当起播/切台后新台尚未进精简快照（或精简解码失败）时才兜底解全量，避免回退到全量解码开销。
+        var full: RadioSnapshot?
+        if let w = widget {
+            let have = Set(w.stations.map { $0.id })
+            let needIds = ([playback?.currentId] + (playback?.recentIds ?? []) + w.favs)
+                .compactMap { $0 }
+            let missing = needIds.contains { !have.contains($0) }
+            if missing, let d = read("radio.json") {
+                full = try? JSONDecoder().decode(RadioSnapshot.self, from: d)
+            }
+        } else if let d = read("radio.json") {
+            full = try? JSONDecoder().decode(RadioSnapshot.self, from: d)
+            widget = full
+            full = nil
+        }
+
+        return WidgetData(snapshot: widget, full: full, playback: playback)
+    }
+
+    /// 合并两份快照的台单（精简优先，全量补缺），按 id 索引。
+    private var mergedById: [String: RadioStation] {
+        var dict: [String: RadioStation] = [:]
+        for s in (full?.stations ?? []) { dict[s.id] = s }
+        for s in (snapshot?.stations ?? []) { dict[s.id] = s }
+        return dict
+    }
+
+    private func station(by id: String) -> RadioStation? {
+        snapshot?.stations.first { $0.id == id } ?? full?.stations.first { $0.id == id }
     }
 
     var current: RadioStation? {
@@ -92,7 +122,7 @@ struct WidgetData {
         // 保证 Widget 始终展示一个可点的电台，而不是空骨架。
         let ids = [playback?.currentId, playback?.recentIds?.first].compactMap { $0 }
         for id in ids {
-            if let st = snapshot?.stations.first(where: { $0.id == id }) { return st }
+            if let st = station(by: id) { return st }
         }
         return nil
     }
@@ -121,16 +151,15 @@ struct WidgetData {
     }
 
     var favStations: [RadioStation] {
-        guard let snap = snapshot else { return [] }
-        return snap.stations.filter { snap.favs.contains($0.id) }
+        let favs = snapshot?.favs ?? full?.favs ?? []
+        return favs.compactMap { mergedById[$0] }
     }
 
     /// 最近收听的其他电台（按收听时间倒序，排除当前正在播放的），供 Widget 底部小台标。
     var recentStations: [RadioStation] {
-        guard let snap = snapshot, let ids = playback?.recentIds else { return [] }
-        let byId = snap.stations.reduce(into: [String: RadioStation]()) { $0[$1.id] = $1 }
+        guard let ids = playback?.recentIds else { return [] }
         let cid = current?.id
-        return ids.compactMap { byId[$0] }.filter { $0.id != cid }
+        return ids.compactMap { mergedById[$0] }.filter { $0.id != cid }
     }
 
     /// 分组显示名，与主 App 口径一致（空分组归为“其它”）。
@@ -139,7 +168,9 @@ struct WidgetData {
     }
 
     func programs(for station: RadioStation) -> [ProgramItem] {
-        guard let snap = snapshot else { return [] }
+        // 台对象来自精简快照还是全量兜底，就用对应那份的节目单库；精简缺台时走全量。
+        let snap = (snapshot?.stations.contains { $0.id == station.id } == true) ? snapshot : full
+        guard let snap else { return [] }
         let base = Date()
         func resolve(_ programs: [ProgramItem]) -> [ProgramItem] {
             programs.map { p in
