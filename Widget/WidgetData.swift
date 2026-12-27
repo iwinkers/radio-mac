@@ -148,6 +148,7 @@ struct WidgetData {
         var list = resolve(station.programs)
         if let ext = snap.epg.byId[station.tvgId] { list.append(contentsOf: resolve(ext)) }
         else if let ext = snap.epg.byName[WidgetTimeParse.normalizeName(station.name)] { list.append(contentsOf: resolve(ext)) }
+        if let rem = snap.remotePrograms?[station.id] { list.append(contentsOf: resolve(rem)) }
         list.sort { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
         return list
     }

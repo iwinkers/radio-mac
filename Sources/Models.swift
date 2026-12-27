@@ -88,5 +88,7 @@ struct RadioSnapshot: Codable {
     /// 源站标记为「新上线」的电台标识（tvgId 或 sid）集合，旧版本快照缺失按空处理。
     var freshIds: [String]?
     var epg: EPGStore
+    /// 远程节目单（按电台 id），主 App 惰性拉取后落盘，供桌面 Widget 读取；旧快照缺失为空。
+    var remotePrograms: [String: [ProgramItem]]?
 }
 

@@ -85,7 +85,7 @@ struct LogoView: View {
                 .renderingMode(.original)
                 .resizable()
                 .interpolation(.high)
-                .scaledToFill()
+                .scaledToFit()
                 .frame(width: size, height: size)
                 .cornerRadius(size * 0.18)
                 .clipped()
@@ -153,7 +153,13 @@ struct RadioWidgetView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                 if let cur = prog.cur {
-                                    Text(cur.title)
+                                    Text("正在播放：\(cur.title)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                if let next = prog.next {
+                                    Text("接着：\(next.title)")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -192,9 +198,10 @@ struct RadioWidgetView: View {
         }
     }
 
-    /// 右列底部一排最近收听的其他电台小台标。
+    /// 右列底部一排最近收听的其他电台小台标，整体靠右，最右小标与顶部播放按钮右缘对齐。
     private var recentRow: some View {
         HStack(spacing: 10) {
+            Spacer()
             ForEach(Array(data.recentStations.prefix(4))) { station in
                 Link(destination: URL(string: "youngmisterradio://play?id=\(station.id)")
                      ?? URL(string: "youngmisterradio://")!) {
@@ -202,7 +209,6 @@ struct RadioWidgetView: View {
                 }
                 .buttonStyle(.plain)
             }
-            Spacer()
         }
     }
 

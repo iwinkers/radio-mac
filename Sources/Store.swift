@@ -73,6 +73,7 @@ final class RadioStore: ObservableObject {
         favOrder = (snap.favOrder ?? []).filter { favs.contains($0) }
         freshIds = Set(snap.freshIds ?? [])
         epg = snap.epg
+        remotePrograms = snap.remotePrograms ?? [:]
         refreshLogoCache()
     }
 
@@ -84,7 +85,7 @@ final class RadioStore: ObservableObject {
     }
 
     private func save() {
-        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), favOrder: favOrder, freshIds: Array(freshIds), epg: epg)
+        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs), favOrder: favOrder, freshIds: Array(freshIds), epg: epg, remotePrograms: remotePrograms)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: dbURL)
         // 同步一份到小组件容器 Documents，供沙盒内桌面小组件读取
@@ -480,6 +481,7 @@ final class RadioStore: ObservableObject {
                     self.programCache.removeValue(forKey: key)
                     self.discoverVersion += 1
                     self.remoteInflight.remove(key)
+                    self.save()
                 }
             } catch {
                 await MainActor.run { self?.remoteInflight.remove(key) }
