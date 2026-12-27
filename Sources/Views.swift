@@ -845,14 +845,14 @@ struct StationGridCard: View {
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private var epgLine: String {
-        let (cur, next) = store.currentNext(for: station)
-        if let cur {
-            var t = "正在播放：\(cur.title)"
-            if let next { t += "　接着：\(next.title)" }
-            return t
-        }
-        return ""
+    private var epgCur: String {
+        let (cur, _) = store.currentNext(for: station)
+        return cur.map { "正在播放：\($0.title)" } ?? ""
+    }
+
+    private var epgNext: String {
+        let (_, next) = store.currentNext(for: station)
+        return next.map { "接着：\($0.title)" } ?? ""
     }
 
     var body: some View {
@@ -869,14 +869,17 @@ struct StationGridCard: View {
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    if !epgLine.isEmpty {
-                        Text(epgLine).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                    if !epgCur.isEmpty {
+                        Text(epgCur).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                    if !epgNext.isEmpty {
+                        Text(epgNext).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .padding(11)
-            .frame(maxWidth: .infinity, minHeight: 188, maxHeight: 188, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: 188, alignment: .top)
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
