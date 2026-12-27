@@ -857,24 +857,15 @@ struct StationGridCard: View {
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .center, spacing: 8) {
                 LogoView(url: station.logo, size: 84, showsBackground: false)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .top, spacing: 4) {
-                        Text(station.name)
-                            .font(.system(size: 15, weight: .semibold))
-                            .lineLimit(2)
-                            .lineSpacing(2)
-                            .foregroundStyle(playing ? Color.accentColor : .primary)
-                        Spacer(minLength: 4)
-                        Button(action: onFav) {
-                            Image(systemName: fav ? "star.fill" : "star")
-                                .font(.system(size: 14))
-                                .foregroundStyle(fav ? .orange : .secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .focusable(false)
-                    }
+                VStack(alignment: .center, spacing: 3) {
+                    Text(station.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(2)
+                        .lineSpacing(2)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(playing ? Color.accentColor : .primary)
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -882,10 +873,10 @@ struct StationGridCard: View {
                         Text(epgLine).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
             .padding(11)
-            .frame(maxWidth: .infinity, minHeight: 188, maxHeight: 188, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 188, maxHeight: 188, alignment: .top)
             .background(.regularMaterial)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
@@ -895,6 +886,13 @@ struct StationGridCard: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
+        .contextMenu {
+            Button {
+                onFav()
+            } label: {
+                Label(fav ? "取消收藏" : "加入收藏", systemImage: fav ? "star.slash" : "star")
+            }
+        }
     }
 }
 
