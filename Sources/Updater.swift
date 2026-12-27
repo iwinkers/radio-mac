@@ -141,16 +141,18 @@ final class Updater {
         }
     }
 
-    /// 候选下载源：原始直连优先；部分网络下 GitHub 附件域名（github.com / objects.githubusercontent.com）
-    /// 直连受限，依次回退到加速镜像。直连超时短，尽快放弃；镜像给更长下载窗口。
+    /// 候选下载源：实测本机网络直连 GitHub 附件域名（github.com / objects.githubusercontent.com）
+    /// 受限连不通，故加速镜像优先、直连仅作最后兜底。镜像给更长下载窗口；直连兜底超时缩短，
+    /// 避免卡在不通的直连源上空转。
     private func downloadCandidates(for url: URL) -> [(url: URL, timeout: TimeInterval)] {
         let raw = url.absoluteString
-        var list: [(URL, TimeInterval)] = [(url, 10)]
+        var list: [(URL, TimeInterval)] = []
         for prefix in ["https://gh-proxy.com/", "https://ghproxy.net/"] {
             if let mirror = URL(string: prefix + raw) {
                 list.append((mirror, 25))
             }
         }
+        list.append((url, 12))
         return list
     }
 
@@ -161,12 +163,17 @@ final class Updater {
             .appendingPathComponent("radio-update-\(tag).dmg")
         for (index, candidate) in candidates.enumerated() {
             do {
-                showPanel(index == 0 ? "正在下载更新包…" : "正在通过加速镜像下载…")
+                showPanel("正在下载更新包…")
                 let delegate = DownloadDelegate(dest: dest) { [weak self] written, expected in
                     Task { @MainActor in
-                        guard expected > 0, let self else { return }
-                        let pct = Int(Double(written) / Double(expected) * 100)
-                        self.statusLabel?.stringValue = "正在下载更新包… \(min(pct, 99))%"
+                        guard let self else { return }
+                        if expected > 0 {
+                            let pct = Int(Double(written) / Double(expected) * 100)
+                            self.statusLabel?.stringValue = "正在下载更新包… \(min(pct, 99))%"
+                        } else {
+                            let mb = Double(written) / 1_048_576
+                            self.statusLabel?.stringValue = String(format: "正在下载更新包… %.1f MB", mb)
+                        }
                     }
                 }
                 try await delegate.download(candidate.url, timeout: candidate.timeout)
@@ -442,6 +449,8 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
     func download(_ url: URL, timeout: TimeInterval) async throws {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = timeout
+        // 整体资源超时：整段下载最长等待窗口，避免某源挂起后一直不切下一个候选。
+        cfg.timeoutIntervalForResource = timeout
         let session = URLSession(configuration: cfg)
         let task = session.downloadTask(with: url)
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
