@@ -141,19 +141,50 @@ final class Updater {
         }
     }
 
+    /// 候选下载源：原始直连优先；部分网络下 GitHub 附件域名（github.com / objects.githubusercontent.com）
+    /// 直连受限，依次回退到加速镜像。直连超时短，尽快放弃；镜像给更长下载窗口。
+    private func downloadCandidates(for url: URL) -> [(url: URL, timeout: TimeInterval)] {
+        let raw = url.absoluteString
+        var list: [(URL, TimeInterval)] = [(url, 10)]
+        for prefix in ["https://gh-proxy.com/", "https://ghproxy.net/"] {
+            if let mirror = URL(string: prefix + raw) {
+                list.append((mirror, 25))
+            }
+        }
+        return list
+    }
+
     private func downloadDMG(url: URL, tag: String) async throws -> String {
+        let candidates = downloadCandidates(for: url)
+        var lastError: Error = UpdateError.network
+        for (index, candidate) in candidates.enumerated() {
+            do {
+                showPanel(index == 0 ? "正在下载更新包…" : "正在通过加速镜像下载…")
+                let data = try await fetchDMGData(from: candidate.url, timeout: candidate.timeout)
+                guard !data.isEmpty else { throw UpdateError.network }
+                let dest = URL(fileURLWithPath: NSTemporaryDirectory())
+                    .appendingPathComponent("radio-update-\(tag).dmg")
+                try? FileManager.default.removeItem(at: dest)
+                try data.write(to: dest)
+                return dest.path
+            } catch {
+                lastError = error
+                log.error("更新包源 \(index) 失败：\(error.localizedDescription, privacy: .public)")
+                continue
+            }
+        }
+        throw lastError
+    }
+
+    private func fetchDMGData(from url: URL, timeout: TimeInterval) async throws -> Data {
         var req = RadioHTTP.request(for: url)
         req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = timeout
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             throw UpdateError.network
         }
-        let fm = FileManager.default
-        let dest = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("radio-update-\(tag).dmg")
-        try? fm.removeItem(at: dest)
-        try data.write(to: dest)
-        return dest.path
+        return data
     }
 
     /// 挂载 dmg → 定位卷内 .app → 自检版本与目标标签一致 → 拷贝到临时暂存目录。
