@@ -8,6 +8,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
     private unowned let player: PlayerManager
+    private unowned let noise: NoiseEngine
     private unowned let store: RadioStore
 
     static let hideDockKey = "hideDockIcon"
@@ -19,6 +20,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     override init() {
         player = PlayerManager.shared
+        noise = NoiseEngine.shared
         store = RadioStore.shared
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
@@ -40,14 +42,19 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let header = NSMenuItem(
-            title: player.current?.name ?? "未在播放",
-            action: nil,
-            keyEquivalent: "")
+        let noiseOn = noise.active != nil
+        let headerTitle = noiseOn ? "白噪音 · \(noise.active!.title)"
+                                 : (player.current?.name ?? "未在播放")
+        let header = NSMenuItem(title: headerTitle, action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
 
-        if player.current != nil {
+        if noiseOn {
+            let stop = NSMenuItem(title: "停止播放",
+                                  action: #selector(stopPlay), keyEquivalent: "")
+            stop.target = self
+            menu.addItem(stop)
+        } else if player.current != nil {
             let toggle = NSMenuItem(title: player.isPlaying ? "暂停" : "继续播放",
                                     action: #selector(togglePlay), keyEquivalent: "p")
             toggle.target = self
@@ -97,14 +104,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         quit.target = self
         menu.addItem(quit)
 
-        statusItem.button?.toolTip = player.current?.name ?? "少年先生的电台"
+        statusItem.button?.toolTip = noiseOn ? "白噪音 · \(noise.active!.title)"
+            : (player.current?.name ?? "少年先生的电台")
     }
 
     // MARK: - Actions
 
     @objc private func togglePlay() { player.toggle() }
 
-    @objc private func stopPlay() { player.stop() }
+    @objc private func stopPlay() { player.stop(); noise.stop() }
 
     @objc private func refreshSubs() { Task { await store.refreshAll() } }
 

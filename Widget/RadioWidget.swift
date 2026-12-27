@@ -126,7 +126,9 @@ struct RadioWidgetView: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            if let station = data.current {
+            if data.noiseActive, let noiseTitle = data.noiseTitle {
+                noiseView(title: noiseTitle)
+            } else if let station = data.current {
                 LogoView(data: data.logoImage(for: station), name: station.name, size: 132)
                 let prog = data.currentNext(for: station)
                 VStack(alignment: .leading, spacing: 8) {
@@ -189,6 +191,39 @@ struct RadioWidgetView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
+        }
+    }
+
+    /// 白噪音在播卡片：波形图标 + 噪音名，右侧停止按钮通过深链接停掉噪音。
+    private func noiseView(title: String) -> some View {
+        HStack(spacing: 14) {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(Color.accentColor.opacity(0.15))
+                .frame(width: 132, height: 132)
+                .overlay {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 46, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(1)
+                Text("白噪音在播")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            Spacer()
+            Link(destination: URL(string: "youngmisterradio://noiseStop")
+                 ?? URL(string: "youngmisterradio://")!) {
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Color.accentColor.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
         }
     }
 

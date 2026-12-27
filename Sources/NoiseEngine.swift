@@ -86,8 +86,14 @@ final class NoiseEngine: ObservableObject {
     static let shared = NoiseEngine()
 
     @Published var active: NoiseType?
-    @Published var volume: Float = 0.9 {
-        didSet { sourceNode?.volume = volume }
+    @Published var volume: Float = {
+        let v = UserDefaults.standard.double(forKey: "noiseVolume")
+        return v > 0 ? Float(v) : 0.9
+    }() {
+        didSet {
+            sourceNode?.volume = volume
+            UserDefaults.standard.set(Double(volume), forKey: "noiseVolume")
+        }
     }
 
     private var engine: AVAudioEngine?
@@ -106,13 +112,20 @@ final class NoiseEngine: ObservableObject {
         startEngine()
         synth.reset(for: type)
         active = type
+        PlaybackStore.save(currentId: PlaybackStore.load().currentId, isPlaying: false,
+                           noiseActive: true, noiseTitle: type.title)
     }
 
     func stop() {
+        let wasActive = active != nil
         engine?.stop()
         engine = nil
         sourceNode = nil
         if active != nil { active = nil }
+        if wasActive {
+            PlaybackStore.save(currentId: PlaybackStore.load().currentId, isPlaying: false,
+                               noiseActive: false, noiseTitle: nil)
+        }
     }
 
     private func startEngine() {

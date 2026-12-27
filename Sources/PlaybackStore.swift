@@ -11,6 +11,9 @@ struct PlaybackState: Codable {
     var recentIds: [String]?
     /// 当前电台台标主色（#RRGGBB），由主 App 计算后写入，供 Widget 按钮配色。
     var accentHex: String?
+    /// 白噪音在播状态；旧快照缺失按未播处理。
+    var noiseActive: Bool?
+    var noiseTitle: String?
 }
 
 enum PlaybackStore {
@@ -75,12 +78,16 @@ enum PlaybackStore {
     }
 
     static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil,
-                     accentHex: String? = nil) {
+                     accentHex: String? = nil, noiseActive: Bool? = nil, noiseTitle: String? = nil) {
         // 未显式传 recentIds 时保留已有历史，避免暂停/停止时清空收听记录。
         let existing = load()
-        let state = PlaybackState(currentId: currentId, isPlaying: isPlaying,
-                                  recentIds: recentIds ?? existing.recentIds,
-                                  accentHex: accentHex ?? existing.accentHex)
+        let state = PlaybackState(
+            currentId: currentId, isPlaying: isPlaying,
+            recentIds: recentIds ?? existing.recentIds,
+            accentHex: accentHex ?? existing.accentHex,
+            noiseActive: noiseActive ?? existing.noiseActive,
+            // 显式停止噪音时清空标题；未传噪音状态时保留旧标题。
+            noiseTitle: noiseActive == false ? nil : (noiseTitle ?? existing.noiseTitle))
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
         // 主 App（非 appex 进程）同步一份到小组件容器，并通知组件立即刷新时间线。

@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.13.33"
+    private let appVersion = "1.13.34"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 退出前主动落盘一次
     func applicationWillTerminate(_ notification: Notification) {
         saveMainWindowFrame()
+        NoiseEngine.shared.stop()
     }
 
     private func saveMainWindowFrame() {
@@ -171,6 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "toggle":
             // Widget 右上角暂停/继续当前电台（无播放内容时安全忽略）。
             PlayerManager.shared.toggle()
+        case "noiseStop":
+            NoiseEngine.shared.stop()
         case "play":
             guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
                   let id = components.queryItems?.first(where: { $0.name == "id" })?.value,

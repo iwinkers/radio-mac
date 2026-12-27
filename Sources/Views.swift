@@ -1145,6 +1145,23 @@ struct NoiseTabView: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
                     .padding(.top, 20)
+                if noise.active != nil {
+                    HStack(spacing: 10) {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                        Slider(value: $noise.volume, in: 0...1)
+                        Text("\(Int(noise.volume * 100))%")
+                            .font(.system(size: 12.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 40, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .modifier(GlassCapsule())
+                    .padding(.horizontal, 16)
+                }
                 ForEach(NoiseType.allCases) { type in
                     NoiseRow(type: type,
                              playing: noise.active == type,

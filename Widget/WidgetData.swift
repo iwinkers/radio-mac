@@ -96,6 +96,13 @@ struct WidgetData {
 
     var isPlaying: Bool { playback?.isPlaying ?? false }
 
+    /// 白噪音是否在播；标题为空串或缺失视为未播。
+    var noiseActive: Bool { playback?.noiseActive == true && !(playback?.noiseTitle ?? "").isEmpty }
+    var noiseTitle: String? {
+        guard let t = playback?.noiseTitle, !t.isEmpty else { return nil }
+        return t
+    }
+
     var favStations: [RadioStation] {
         guard let snap = snapshot else { return [] }
         return snap.stations.filter { snap.favs.contains($0.id) }
