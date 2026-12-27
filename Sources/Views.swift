@@ -845,13 +845,15 @@ struct StationGridCard: View {
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 6) {
-                LogoView(url: station.logo, size: 104, showsBackground: true)
+            VStack(alignment: .leading, spacing: 4) {
+                LogoView(url: station.logo, size: 98, showsBackground: true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(station.name)
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(2)
                         .lineSpacing(2)
+                        // 名称区固定两行高度，一行/两行名称的卡片副标题落在同一水平线，避免高低不齐。
+                        .frame(minHeight: 36, alignment: .topLeading)
                         .foregroundStyle(playing ? Color.accentColor : .primary)
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
@@ -881,16 +883,16 @@ struct StationGridView: View {
     @EnvironmentObject private var player: PlayerManager
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: 108, maximum: .infinity), spacing: 10)]
+        [GridItem(.adaptive(minimum: 100, maximum: .infinity), spacing: 8)]
     }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 18) {
+        LazyVStack(alignment: .leading, spacing: 14) {
             ForEach(store.grouped(stations), id: \.name) { group in
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: group.name, showsChevron: true)
                         .padding(.horizontal, 16)
-                    LazyVGrid(columns: columns, spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(group.items) { s in
                             StationGridCard(
                                 station: s,
