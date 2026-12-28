@@ -165,16 +165,32 @@ struct SettingsView: View {
     }
 }
 
-/// 设置窗口的持有者：独立普通窗口，不占用主窗口
+/// 透明拦截层：覆盖在主面板上，命中测试吃掉所有点击，使下层控件不可操作
+private final class InteractionBlockerView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit == nil ? nil : self
+    }
+}
+
+/// 设置窗口的持有者：独立浮动窗口；打开期间锁定主窗口交互，关闭后恢复
 @MainActor
-final class SettingsWindowController: NSObject {
+final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
     private var window: NSWindow?
+    private var lockedMain: NSWindow?
+    private var blockerView: InteractionBlockerView?
+
+    /// 定位承载主界面的窗口（RootView 宿主）
+    private func mainAppWindow() -> NSWindow? {
+        NSApp.windows.first { $0.contentViewController is NSHostingController<RootView> }
+    }
 
     func show() {
         if let w = window {
             NSApp.activate(ignoringOtherApps: true)
             w.makeKeyAndOrderFront(nil)
+            lockMain()
             return
         }
         let host = NSHostingController(rootView: SettingsView()
@@ -186,6 +202,7 @@ final class SettingsWindowController: NSObject {
         w.styleMask = [.titled, .closable]
         w.titlebarAppearsTransparent = false
         w.isReleasedWhenClosed = false
+        w.delegate = self
         if let cv = w.contentView {
             w.setContentSize(cv.fittingSize)
         }
@@ -193,5 +210,29 @@ final class SettingsWindowController: NSObject {
         window = w
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
+        lockMain()
+    }
+
+    /// 打开设置期间禁用主面板的点击与键盘操作
+    private func lockMain() {
+        guard let main = mainAppWindow(), let content = main.contentView else { return }
+        if blockerView == nil {
+            let blocker = InteractionBlockerView(frame: content.bounds)
+            blocker.autoresizingMask = [.width, .height]
+            content.addSubview(blocker)
+            blockerView = blocker
+        }
+        lockedMain = main
+    }
+
+    /// 设置关闭后恢复主面板操作
+    private func unlockMain() {
+        blockerView?.removeFromSuperview()
+        blockerView = nil
+        lockedMain = nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        unlockMain()
     }
 }
