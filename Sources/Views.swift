@@ -863,7 +863,6 @@ struct PlayerBar: View {
 
 struct SubscriptionRowView: View {
     let sub: Subscription
-    let onRefresh: () -> Void
     let onRename: () -> Void
     let onDelete: () -> Void
 
@@ -880,7 +879,6 @@ struct SubscriptionRowView: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 4) {
-                actionButton("arrow.clockwise", help: "刷新", action: onRefresh)
                 actionButton("pencil", help: "编辑", action: onRename)
                 actionButton("trash", help: "删除", destructive: true, action: onDelete)
             }

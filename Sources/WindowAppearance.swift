@@ -179,7 +179,6 @@ struct SettingsView: View {
                     ForEach(store.subs) { sub in
                         SubscriptionRowView(
                             sub: sub,
-                            onRefresh: { Task { await store.refreshSub(sub) } },
                             onRename: { editTarget = sub },
                             onDelete: { deleteTarget = sub })
                     }
