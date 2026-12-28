@@ -889,7 +889,6 @@ struct StationGridCard: View {
 /// 广播页分组宫格画廊：按地区分组，每组标题 + 自适应网格卡片。
 struct StationGridView: View {
     let stations: [RadioStation]
-    var granularity: RegionGranularity = .province
 
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
@@ -899,7 +898,7 @@ struct StationGridView: View {
     }
 
     private var groups: [(name: String, items: [RadioStation])] {
-        store.grouped(stations, granularity: granularity)
+        store.grouped(stations)
     }
 
     var body: some View {
@@ -931,19 +930,12 @@ struct RadioTabView: View {
     /// 本地持有当前选中订阅源，避免分段控件直接回写 EnvironmentObject 引发的重算抖动；
     /// 选择变化后同步回 store，外部 activeFilter 变化时再回灌。
     @State private var selected: String = ""
-    /// 广播页地区粒度：国家 / 省份。
-    @State private var granularity: RegionGranularity = .province
-
-    private var granularityBinding: Binding<String> {
-        Binding(get: { granularity.rawValue }, set: { granularity = RegionGranularity(rawValue: $0) ?? .province })
-    }
 
     var body: some View {
         let list = store.filteredStations()
         ScrollView {
             VStack(spacing: 12) {
                 chips
-                groupingBar
                 if store.stations.isEmpty {
                     emptyState
                 } else if list.isEmpty {
@@ -951,7 +943,7 @@ struct RadioTabView: View {
                     Text("没有匹配的电台").foregroundStyle(.secondary)
                     Spacer()
                 } else {
-                    StationGridView(stations: list, granularity: granularity)
+                    StationGridView(stations: list)
                 }
             }
             .padding(.bottom, 108)
@@ -1000,17 +992,6 @@ struct RadioTabView: View {
         }
     }
 
-    /// 地区粒度切换：国家 / 省份。
-    private var groupingBar: some View {
-        HStack(spacing: 12) {
-            PillSegmentedControl(
-                selection: granularityBinding,
-                items: RegionGranularity.allCases.map { (id: $0.rawValue, title: $0.title) }
-            )
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .padding(.horizontal, 16)
-    }
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "dot.radiowaves.left.and.right")
