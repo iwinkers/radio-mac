@@ -747,9 +747,7 @@ struct RadioTabView: View {
         let list = store.filteredStations()
         ScrollView {
             VStack(spacing: 12) {
-                PageTitle(title: "资料库")
-                    .padding(.horizontal, 16)
-                chips
+                headerRow
                 if store.stations.isEmpty {
                     emptyState
                 } else if list.isEmpty {
@@ -787,6 +785,15 @@ struct RadioTabView: View {
         store.stationCountBySub()
     }
 
+    /// 标题行：左上角大标题居左，分段控件保持整行水平居中，二者同一水平线。
+    private var headerRow: some View {
+        ZStack(alignment: .leading) {
+            PageTitle(title: "资料库")
+            chips.frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 16)
+    }
+
     /// 订阅源切换：AppKit 原生分段控件（NSSegmentedControl），事件走 responder chain，
     /// 不经过 SwiftUI 手势桥接，规避快速连续点击/与 ScrollView 滚动手势竞争时 mouseUp 丢失。
     private var chips: some View {
@@ -799,8 +806,6 @@ struct RadioTabView: View {
             )
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
         .onChange(of: selected) { _, nv in
             store.activeFilter = nv
         }

@@ -30,11 +30,11 @@ struct PillSegmentedControl: View {
                     }
                 } label: {
                     Text(item.title)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 26, weight: .bold))
                         .foregroundStyle(isOn ? Color.white : Color.secondary)
                         .lineLimit(1)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
                         .contentShape(Capsule())
                         .background {
                             GeometryReader { proxy in
