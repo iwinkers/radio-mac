@@ -886,38 +886,38 @@ struct StationGridCard: View {
     }
 }
 
-/// 广播页分组宫格画廊：按地区分组，每组标题 + 自适应网格卡片。
+/// 广播页分组画廊：按地区分组，每组标题 + 一行横向可滑动卡片。
 struct StationGridView: View {
     let stations: [RadioStation]
 
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
 
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: 100, maximum: .infinity), spacing: 8)]
-    }
-
     private var groups: [(name: String, items: [RadioStation])] {
         store.grouped(stations)
     }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
+        LazyVStack(alignment: .leading, spacing: 18) {
             ForEach(groups, id: \.name) { group in
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeader(title: group.name, showsChevron: true)
                         .padding(.horizontal, 16)
-                    LazyVGrid(columns: columns, spacing: 10) {
-                        ForEach(group.items) { s in
-                            StationGridCard(
-                                station: s,
-                                playing: player.current?.id == s.id,
-                                fav: store.favs.contains(s.id),
-                                onTap: { player.play(s) },
-                                onFav: { store.toggleFav(s) })
+                    HorizontalCarousel {
+                        HStack(spacing: 12) {
+                            ForEach(group.items) { s in
+                                StationGridCard(
+                                    station: s,
+                                    playing: player.current?.id == s.id,
+                                    fav: store.favs.contains(s.id),
+                                    onTap: { player.play(s) },
+                                    onFav: { store.toggleFav(s) })
+                                    .frame(width: 128)
+                            }
                         }
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
+                    .frame(height: 176)
                 }
             }
         }
