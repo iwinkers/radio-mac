@@ -109,7 +109,7 @@ final class RadioStore: ObservableObject {
 
     private func save() {
         scheduleCloudPush()
-        // 防抖：合并短时间内连续的收藏切换/远程单到达等落盘请求，编码与写盘都放后台。
+        // 防抖：合并短时间内连续的订阅切换/远程单到达等落盘请求，编码与写盘都放后台。
         persistTask?.cancel()
         persistTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: persistDebounceNs)

@@ -741,7 +741,7 @@ struct RadioTabView: View {
             Text("还没有订阅电台").font(.title3).fontWeight(.semibold)
             Text("通过电台列表链接订阅，支持 M3U、PLS、XSPF、ASX 或 JSON，\n节目单可使用 XMLTV 或 JSON 格式。")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            // 占位：订阅入口在「订阅源」页
+            // 占位：订阅入口在设置面板「订阅源」分组
             Text("在设置里添加订阅源或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

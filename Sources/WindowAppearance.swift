@@ -66,7 +66,7 @@ struct SettingsView: View {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("睡眠定时")
-                        Text("到点自动停止电台和白噪音，适合睡前听。")
+                        Text("到点自动停止电台播放，适合睡前听。")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

@@ -53,7 +53,7 @@ enum WidgetTimeParse {
 // MARK: - Widget 数据装载
 
 struct WidgetData {
-    /// 精简快照 widget.json（仅当前/最近/收藏台）。
+    /// 精简快照 widget.json（仅当前/最近收听台）。
     let snapshot: RadioSnapshot?
     /// 全量快照 radio.json 兜底：切台/起播后精简快照尚未补进新台时，从这里补台，避免当前台落空成空态。
     let full: RadioSnapshot?
@@ -85,7 +85,7 @@ struct WidgetData {
             widget = try? JSONDecoder().decode(RadioSnapshot.self, from: d)
         }
 
-        // 全量快照按需解码：精简快照已覆盖当前/最近/收藏台时，不碰体积大的 radio.json；
+        // 全量快照按需解码：精简快照已覆盖当前/最近收听台时，不碰体积大的 radio.json；
         // 仅当起播/切台后新台尚未进精简快照（或精简解码失败）时才兜底解全量，避免回退到全量解码开销。
         var full: RadioSnapshot?
         if let w = widget {
