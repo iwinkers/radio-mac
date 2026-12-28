@@ -30,7 +30,7 @@ struct PillSegmentedControl: View {
                     }
                 } label: {
                     Text(item.title)
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(isOn ? Color.white : Color.secondary)
                         .lineLimit(1)
                         .padding(.horizontal, 16)
