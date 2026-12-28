@@ -34,7 +34,6 @@ struct SettingsView: View {
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
     @State private var showAdd = false
     @State private var showImport = false
-    @State private var customMinutes = "30"
     @State private var editTarget: Subscription?
     @State private var deleteTarget: Subscription?
 
@@ -141,28 +140,6 @@ struct SettingsView: View {
                             .buttonStyle(.bordered)
                             .fixedSize(horizontal: true, vertical: false)
                         }
-                        Divider()
-                            .frame(height: 20)
-                        VStack(spacing: 2) {
-                            TextField("", text: $customMinutes)
-                                .frame(width: 52)
-                                .textFieldStyle(.roundedBorder)
-                                .monospacedDigit()
-                            Text("分钟")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 52)
-                        }
-                        Button {
-                            if let m = Int(customMinutes.trimmingCharacters(in: .whitespaces)),
-                               (1...180).contains(m) {
-                                sleep.start(minutes: m)
-                            }
-                        } label: {
-                            Label("开始", systemImage: "play.circle")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .fixedSize(horizontal: true, vertical: false)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
