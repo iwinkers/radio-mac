@@ -94,5 +94,7 @@ struct RadioSnapshot: Codable, Sendable {
     var epg: EPGStore
     /// 远程节目单（按电台 id），主 App 惰性拉取后落盘，供桌面 Widget 读取；旧快照缺失为空。
     var remotePrograms: [String: [ProgramItem]]?
+    /// 收藏电台 id 列表（按收藏顺序）；旧快照缺失为空。
+    var favorites: [String]?
 }
 

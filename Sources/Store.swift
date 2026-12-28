@@ -15,6 +15,8 @@ final class RadioStore: ObservableObject {
     @Published var freshIds: Set<String> = []
     /// 远程节目单（按电台 id），由后台惰性拉取，供发现页两段使用。
     @Published var remotePrograms: [String: [ProgramItem]] = [:]
+    /// 收藏电台 id 列表（按收藏先后顺序），本地持久化。
+    @Published var favorites: [String] = []
     private var remoteCache: [String: (programs: [ProgramItem], expires: Date)] = [:]
     private var remoteInflight = Set<String>()
     private let remoteTTL: TimeInterval = 3600
@@ -95,6 +97,7 @@ final class RadioStore: ObservableObject {
         freshIds = Set(snap.freshIds ?? [])
         epg = snap.epg
         remotePrograms = snap.remotePrograms ?? [:]
+        favorites = snap.favorites ?? []
         refreshLogoCache()
         rebuildSearchKeys()
         bumpStationsVersion()
@@ -129,7 +132,8 @@ final class RadioStore: ObservableObject {
         persistTask?.cancel()
         let snap = RadioSnapshot(subs: subs, stations: stations,
                                  freshIds: Array(freshIds),
-                                 epg: epg, remotePrograms: remotePrograms)
+                                 epg: epg, remotePrograms: remotePrograms,
+                                 favorites: favorites)
         writeSnapshotsToDisk(snap, makeWidgetSnapshot(), mainURL: dbURL, docs: PlaybackStore.containerDocs)
     }
 
@@ -137,7 +141,8 @@ final class RadioStore: ObservableObject {
     private func persist() async {
         let snap = RadioSnapshot(subs: subs, stations: stations,
                                  freshIds: Array(freshIds),
-                                 epg: epg, remotePrograms: remotePrograms)
+                                 epg: epg, remotePrograms: remotePrograms,
+                                 favorites: favorites)
         let widgetSnap = makeWidgetSnapshot()
         let mainURL = dbURL
         let docs = PlaybackStore.containerDocs
@@ -465,6 +470,27 @@ final class RadioStore: ObservableObject {
         let counts = PlaybackStore.load().playCounts ?? [:]
         let ordered = counts.sorted { $0.value > $1.value }.map(\.key)
         return Array(stations(by: ordered).prefix(limit))
+    }
+
+    // MARK: 收藏
+
+    func isFavorite(_ station: RadioStation) -> Bool {
+        favorites.contains(station.id)
+    }
+
+    /// 切换收藏状态：未收藏追加到末尾，已收藏移除。
+    func toggleFavorite(_ station: RadioStation) {
+        if let idx = favorites.firstIndex(of: station.id) {
+            favorites.remove(at: idx)
+        } else {
+            favorites.append(station.id)
+        }
+        save()
+    }
+
+    /// 广播页「收藏」：按收藏顺序映射到当前电台，过滤已不在列表的台。
+    func favoriteStations(_ limit: Int = 20) -> [RadioStation] {
+        Array(stations(by: favorites).prefix(limit))
     }
 
     // MARK: 发现页

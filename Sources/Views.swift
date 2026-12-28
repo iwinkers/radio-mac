@@ -484,13 +484,15 @@ struct BroadcastTabView: View {
     @EnvironmentObject private var store: RadioStore
 
     var body: some View {
+        let favorites = store.favoriteStations()
         let recent = store.recentStations()
         let frequent = store.frequentStations()
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
+                if !favorites.isEmpty { favoriteSection(favorites) }
                 if !recent.isEmpty { recentSection(recent) }
                 if !frequent.isEmpty { frequentSection(frequent) }
-                if recent.isEmpty && frequent.isEmpty { emptyState }
+                if favorites.isEmpty && recent.isEmpty && frequent.isEmpty { emptyState }
             }
             .padding(.horizontal, 24)
             .padding(.top, 0)
@@ -500,6 +502,22 @@ struct BroadcastTabView: View {
         .contentMargins(.top, 20, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .navigationTitle("")
+    }
+
+    private func favoriteSection(_ list: [RadioStation]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: "收藏", showsChevron: true)
+            HorizontalCarousel {
+                HStack(spacing: 16) {
+                    ForEach(list) { station in
+                        StationCard(station: station)
+                            .frame(width: 150)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .frame(height: 188)
+        }
     }
 
     private func recentSection(_ list: [RadioStation]) -> some View {
@@ -568,11 +586,13 @@ struct SectionHeader: View {
 
 struct StationCard: View {
     @EnvironmentObject private var player: PlayerManager
+    @EnvironmentObject private var store: RadioStore
     let station: RadioStation
     /// 外部指定的副标题（如正在播/即将播节目名）；为空时回退到分类。
     var subtitle: String?
 
     private var isPlaying: Bool { player.current?.id == station.id }
+    private var isFav: Bool { store.isFavorite(station) }
 
     private var fallback: String {
         station.group.isEmpty ? station.tags : station.group
@@ -584,37 +604,40 @@ struct StationCard: View {
     }
 
     var body: some View {
-        Button {
-            player.play(station)
-        } label: {
-            VStack(spacing: 8) {
-                LogoView(url: station.logo, size: 84, showsBackground: false)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(station.name)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(2)
-                        .lineSpacing(2)
-                        .foregroundStyle(isPlaying ? Color.accentColor : .primary)
-                    if let shownSubtitle {
-                        Text(shownSubtitle)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+        VStack(spacing: 8) {
+            LogoView(url: station.logo, size: 84, showsBackground: false)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(station.name)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(2)
+                    .lineSpacing(2)
+                    .foregroundStyle(isPlaying ? Color.accentColor : .primary)
+                if let shownSubtitle {
+                    Text(shownSubtitle)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(11)
-            .frame(width: 150, height: 188, alignment: .topLeading)
-            .background(.regularMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.quaternary, lineWidth: 0.8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(11)
+        .frame(width: 150, height: 188, alignment: .topLeading)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(.quaternary, lineWidth: 0.8)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture { player.play(station) }
+        .contextMenu {
+            Button {
+                store.toggleFavorite(station)
+            } label: {
+                Label(isFav ? "取消收藏" : "添加收藏", systemImage: isFav ? "star.fill" : "star")
             }
         }
-        .buttonStyle(.plain)
-        .focusable(false)
     }
 }
 
@@ -622,9 +645,12 @@ struct StationCard: View {
 
 /// 资料库宫格画廊卡片：台标在上，名称/地区在下，无卡片底色块，左对齐（对标发现页横向卡片样式）。
 struct StationGridCard: View {
+    @EnvironmentObject private var store: RadioStore
     let station: RadioStation
     let playing: Bool
     let onTap: () -> Void
+
+    private var isFav: Bool { store.isFavorite(station) }
 
     private var subtitle: String {
         let region = station.tags.trimmingCharacters(in: .whitespaces)
@@ -632,27 +658,32 @@ struct StationGridCard: View {
     }
 
     var body: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 4) {
-                LogoView(url: station.logo, size: 98, showsBackground: true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(station.name)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(2)
-                        .lineSpacing(2)
-                        // 名称区固定两行高度，一行/两行名称的卡片副标题落在同一水平线，避免高低不齐。
-                        .frame(minHeight: 36, alignment: .topLeading)
-                        .foregroundStyle(playing ? Color.accentColor : .primary)
-                    if !subtitle.isEmpty {
-                        Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
-                    }
+        VStack(alignment: .leading, spacing: 4) {
+            LogoView(url: station.logo, size: 98, showsBackground: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(station.name)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                    .lineSpacing(2)
+                    // 名称区固定两行高度，一行/两行名称的卡片副标题落在同一水平线，避免高低不齐。
+                    .frame(minHeight: 36, alignment: .topLeading)
+                    .foregroundStyle(playing ? Color.accentColor : .primary)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
-        .focusable(false)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .onTapGesture { onTap() }
+        .contextMenu {
+            Button {
+                store.toggleFavorite(station)
+            } label: {
+                Label(isFav ? "取消收藏" : "添加收藏", systemImage: isFav ? "star.fill" : "star")
+            }
+        }
     }
 }
 
