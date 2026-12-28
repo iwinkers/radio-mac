@@ -196,7 +196,7 @@ struct SettingsView: View {
                     .buttonStyle(.borderless)
                 }
             } header: {
-                Text("订阅源 · \(store.subs.count)")
+                Text("订阅源")
             }
         }
         .formStyle(.grouped)
