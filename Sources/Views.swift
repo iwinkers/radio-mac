@@ -408,6 +408,7 @@ struct StationRows: View {
 
 struct DiscoverTabView: View {
     @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
 
     var body: some View {
         let sections = store.discoverSections()
@@ -434,15 +435,18 @@ struct DiscoverTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "新鲜上线", showsChevron: true)
             HorizontalCarousel {
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     ForEach(store.latestStations(12)) { station in
-                        StationCard(station: station)
-                            .frame(width: 150)
+                        StationGridCard(
+                            station: station,
+                            playing: player.current?.id == station.id,
+                            onTap: { player.play(station) })
+                            .frame(width: 128)
                     }
                 }
                 .padding(.horizontal, 2)
             }
-            .frame(height: 188)
+            .frame(height: 176)
         }
     }
 
@@ -450,15 +454,19 @@ struct DiscoverTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "正在直播", showsChevron: true)
             HorizontalCarousel {
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     ForEach(entries) { e in
-                        StationCard(station: e.station, subtitle: e.cur?.title)
-                            .frame(width: 150)
+                        StationGridCard(
+                            station: e.station,
+                            playing: player.current?.id == e.station.id,
+                            onTap: { player.play(e.station) },
+                            epgTitle: e.cur?.title)
+                            .frame(width: 128)
                     }
                 }
                 .padding(.horizontal, 2)
             }
-            .frame(height: 188)
+            .frame(height: 176)
         }
     }
 
@@ -466,15 +474,19 @@ struct DiscoverTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "即将播出", showsChevron: true)
             HorizontalCarousel {
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     ForEach(entries) { e in
-                        StationCard(station: e.station, subtitle: e.next?.title)
-                            .frame(width: 150)
+                        StationGridCard(
+                            station: e.station,
+                            playing: player.current?.id == e.station.id,
+                            onTap: { player.play(e.station) },
+                            epgTitle: e.next?.title)
+                            .frame(width: 128)
                     }
                 }
                 .padding(.horizontal, 2)
             }
-            .frame(height: 188)
+            .frame(height: 176)
         }
     }
 }
@@ -483,6 +495,7 @@ struct DiscoverTabView: View {
 
 struct BroadcastTabView: View {
     @EnvironmentObject private var store: RadioStore
+    @EnvironmentObject private var player: PlayerManager
 
     var body: some View {
         let favorites = store.favoriteStations()
@@ -492,8 +505,8 @@ struct BroadcastTabView: View {
             LazyVStack(alignment: .leading, spacing: 30) {
                 PageTitle(title: "广播")
                 if !favorites.isEmpty { favoriteSection(favorites) }
-                if !recent.isEmpty { recentSection(recent) }
                 if !frequent.isEmpty { frequentSection(frequent) }
+                if !recent.isEmpty { recentSection(recent) }
                 if favorites.isEmpty && recent.isEmpty && frequent.isEmpty { emptyState }
             }
             .padding(.horizontal, 24)
@@ -506,19 +519,29 @@ struct BroadcastTabView: View {
         .navigationTitle("")
     }
 
+    /// 取当前/即将节目名作为卡片节目单副标题；无节目单时返回 nil。
+    private func epgTitle(for station: RadioStation) -> String? {
+        let (cur, next) = store.currentNext(for: station)
+        return cur?.title ?? next?.title
+    }
+
     private func favoriteSection(_ list: [RadioStation]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "收藏", showsChevron: true)
             HorizontalCarousel {
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     ForEach(list) { station in
-                        StationCard(station: station)
-                            .frame(width: 150)
+                        StationGridCard(
+                            station: station,
+                            playing: player.current?.id == station.id,
+                            onTap: { player.play(station) },
+                            epgTitle: epgTitle(for: station))
+                            .frame(width: 128)
                     }
                 }
                 .padding(.horizontal, 2)
             }
-            .frame(height: 188)
+            .frame(height: 176)
         }
     }
 
@@ -526,15 +549,18 @@ struct BroadcastTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "最近收听", showsChevron: true)
             HorizontalCarousel {
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     ForEach(list) { station in
-                        StationCard(station: station)
-                            .frame(width: 150)
+                        StationGridCard(
+                            station: station,
+                            playing: player.current?.id == station.id,
+                            onTap: { player.play(station) })
+                            .frame(width: 128)
                     }
                 }
                 .padding(.horizontal, 2)
             }
-            .frame(height: 188)
+            .frame(height: 176)
         }
     }
 
@@ -542,15 +568,19 @@ struct BroadcastTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "经常收听", showsChevron: true)
             HorizontalCarousel {
-                HStack(spacing: 16) {
+                HStack(spacing: 12) {
                     ForEach(list) { station in
-                        StationCard(station: station)
-                            .frame(width: 150)
+                        StationGridCard(
+                            station: station,
+                            playing: player.current?.id == station.id,
+                            onTap: { player.play(station) },
+                            epgTitle: epgTitle(for: station))
+                            .frame(width: 128)
                     }
                 }
                 .padding(.horizontal, 2)
             }
-            .frame(height: 188)
+            .frame(height: 176)
         }
     }
 
@@ -597,63 +627,6 @@ struct PageTitle: View {
     }
 }
 
-struct StationCard: View {
-    @EnvironmentObject private var player: PlayerManager
-    @EnvironmentObject private var store: RadioStore
-    let station: RadioStation
-    /// 外部指定的副标题（如正在播/即将播节目名）；为空时回退到分类。
-    var subtitle: String?
-
-    private var isPlaying: Bool { player.current?.id == station.id }
-    private var isFav: Bool { store.isFavorite(station) }
-
-    private var fallback: String {
-        station.group.isEmpty ? station.tags : station.group
-    }
-
-    private var shownSubtitle: String? {
-        if let s = subtitle, !s.trimmingCharacters(in: .whitespaces).isEmpty { return s }
-        return fallback.isEmpty ? nil : fallback
-    }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            LogoView(url: station.logo, size: 84, showsBackground: false)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(station.name)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(2)
-                    .lineSpacing(2)
-                    .foregroundStyle(isPlaying ? Color.accentColor : .primary)
-                if let shownSubtitle {
-                    Text(shownSubtitle)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(11)
-        .frame(width: 150, height: 188, alignment: .topLeading)
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(.quaternary, lineWidth: 0.8)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onTapGesture { player.play(station) }
-        .contextMenu {
-            Button {
-                store.toggleFavorite(station)
-            } label: {
-                Label(isFav ? "取消收藏" : "添加收藏", systemImage: isFav ? "star.fill" : "star")
-            }
-        }
-    }
-}
-
 // MARK: - 资料库页（订阅电台分组浏览）
 
 /// 资料库宫格画廊卡片：台标在上，名称/地区在下，无卡片底色块，左对齐（对标发现页横向卡片样式）。
@@ -662,10 +635,15 @@ struct StationGridCard: View {
     let station: RadioStation
     let playing: Bool
     let onTap: () -> Void
+    /// 外部指定的当前/即将节目名；为空时回退到地区副标题。
+    var epgTitle: String? = nil
 
     private var isFav: Bool { store.isFavorite(station) }
 
     private var subtitle: String {
+        if let epgTitle, !epgTitle.trimmingCharacters(in: .whitespaces).isEmpty {
+            return epgTitle
+        }
         let region = station.tags.trimmingCharacters(in: .whitespaces)
         return region.isEmpty ? station.group : region
     }
