@@ -139,6 +139,7 @@ struct SettingsView: View {
                                     .frame(minWidth: 54)
                             }
                             .buttonStyle(.bordered)
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                         Divider()
                             .frame(height: 20)
@@ -161,6 +162,7 @@ struct SettingsView: View {
                             Label("开始", systemImage: "play.circle")
                         }
                         .buttonStyle(.borderedProminent)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
