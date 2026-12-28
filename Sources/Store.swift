@@ -180,25 +180,26 @@ final class RadioStore: ObservableObject {
 
     // MARK: iCloud 同步
 
-    /// 合并云端快照到本地：订阅按 URL 去重合并。
+    /// 合并云端快照到本地：订阅按 URL 去重合并，收藏按 id 取并集。
     private func mergeFromCloud() {
         guard let remote = cloud.pull() else {
             if !cloud.isAvailable { cloud.state = .unavailable }
             return
         }
         remoteMtime = cloud.remoteModificationDate()
-        subs = CloudSync.merge(localSubs: subs, remote: remote)
+        subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
+        favorites = CloudSync.mergeFavorites(local: favorites, remote: remote.favorites)
         refreshLogoCache()
         save()
     }
 
-    /// 防抖推送本地订阅源到 iCloud Drive。
+    /// 防抖推送本地订阅源与收藏电台到 iCloud Drive。
     private func scheduleCloudPush() {
         pushTask?.cancel()
         pushTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
-            self.cloud.push(subs: self.subs)
+            self.cloud.push(subs: self.subs, favorites: self.favorites)
             self.remoteMtime = self.cloud.remoteModificationDate()
         }
     }
@@ -221,9 +222,10 @@ final class RadioStore: ObservableObject {
     /// 手动立即双向同步。
     func syncNow() {
         cloud.state = .syncing
-        cloud.push(subs: subs)
+        cloud.push(subs: subs, favorites: favorites)
         if let remote = cloud.pull() {
-            subs = CloudSync.merge(localSubs: subs, remote: remote)
+            subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
+            favorites = CloudSync.mergeFavorites(local: favorites, remote: remote.favorites)
             refreshLogoCache()
             save()
         }
