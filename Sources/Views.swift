@@ -167,7 +167,7 @@ struct SidebarView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.secondary)
-            TextField("搜索电台、分类或标签", text: $search)
+            TextField("", text: $search)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .focused($searchFocused)
