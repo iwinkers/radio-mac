@@ -9,6 +9,8 @@ struct PlaybackState: Codable, Sendable {
     var isPlaying: Bool
     /// 最近收听的电台顺序（最新在前）；旧版本持久化可能缺失，按空数组处理。
     var recentIds: [String]?
+    /// 各电台累计起播次数（id → 次数），供「经常收听」排序；旧版本缺失按空字典处理。
+    var playCounts: [String: Int]?
     /// 当前电台台标主色（#RRGGBB），由主 App 计算后写入，供 Widget 按钮配色。
     var accentHex: String?
     /// 睡眠定时截止时间戳（epoch 秒）；缺失表示未开启。
@@ -38,7 +40,7 @@ enum PlaybackStore {
         if let cached { return cached }
         guard let data = try? Data(contentsOf: fileURL),
               let state = try? JSONDecoder().decode(PlaybackState.self, from: data) else {
-            let fresh = PlaybackState(currentId: nil, isPlaying: false, recentIds: nil, accentHex: nil)
+            let fresh = PlaybackState(currentId: nil, isPlaying: false, recentIds: nil, playCounts: nil, accentHex: nil)
             cached = fresh
             return fresh
         }
@@ -54,7 +56,8 @@ enum PlaybackStore {
         // 进程重启后不保留活跃音频会话：把残留的在播标记校正为未播，避免 Widget 按旧快照
         // 显示暂停按钮，而主 App 内存已无播放会话、toggle 被静默 return，图标点了不变。
         let state = PlaybackState(currentId: currentId, isPlaying: false,
-                                  recentIds: existing.recentIds, accentHex: existing.accentHex,
+                                  recentIds: existing.recentIds, playCounts: existing.playCounts,
+                                  accentHex: existing.accentHex,
                                   timerDeadline: existing.timerDeadline)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }
@@ -87,12 +90,13 @@ enum PlaybackStore {
     }
 
     static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil,
-                     accentHex: String? = nil) {
-        // 未显式传 recentIds 时保留已有历史，避免暂停/停止时清空收听记录。
+                     playCounts: [String: Int]? = nil, accentHex: String? = nil) {
+        // 未显式传 recentIds / playCounts 时保留已有历史，避免暂停/停止时清空收听记录与计数。
         let existing = load()
         let state = PlaybackState(
             currentId: currentId, isPlaying: isPlaying,
             recentIds: recentIds ?? existing.recentIds,
+            playCounts: playCounts ?? existing.playCounts,
             accentHex: accentHex ?? existing.accentHex,
             timerDeadline: existing.timerDeadline)
         cached = state
@@ -111,7 +115,8 @@ enum PlaybackStore {
         let existing = load()
         let state = PlaybackState(
             currentId: existing.currentId, isPlaying: existing.isPlaying,
-            recentIds: existing.recentIds, accentHex: existing.accentHex,
+            recentIds: existing.recentIds, playCounts: existing.playCounts,
+            accentHex: existing.accentHex,
             timerDeadline: deadline)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }

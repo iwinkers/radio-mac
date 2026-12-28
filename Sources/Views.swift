@@ -5,20 +5,22 @@ import UniformTypeIdentifiers
 // MARK: - 侧边栏导航
 
 enum SidebarTab: String, CaseIterable, Identifiable {
-    case discover, radio
+    case discover, broadcast, library
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .discover: "发现"
-        case .radio: "广播"
+        case .broadcast: "广播"
+        case .library: "资料库"
         }
     }
 
     var icon: String {
         switch self {
         case .discover: "globe"
-        case .radio: "dot.radiowaves.left.and.right"
+        case .broadcast: "dot.radiowaves.left.and.right"
+        case .library: "bookshelf"
         }
     }
 }
@@ -28,7 +30,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
 struct RootView: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
-    @State private var selected: SidebarTab? = .radio
+    @State private var selected: SidebarTab? = .broadcast
     @State private var search = ""
 
     private var trimmedSearch: String {
@@ -36,13 +38,13 @@ struct RootView: View {
     }
     private var isSearching: Bool { !trimmedSearch.isEmpty }
 
-    private var currentTab: SidebarTab { selected ?? .radio }
+    private var currentTab: SidebarTab { selected ?? .broadcast }
 
     private var visibleStations: [RadioStation] {
         if isSearching { return store.stations(matching: trimmedSearch) }
         switch currentTab {
-        case .discover: return store.stations
-        case .radio: return store.filteredStations()
+        case .discover, .broadcast: return store.stations
+        case .library: return store.filteredStations()
         }
     }
 
@@ -91,7 +93,8 @@ struct RootView: View {
         } else {
             switch currentTab {
             case .discover: DiscoverTabView()
-            case .radio: RadioTabView()
+            case .broadcast: BroadcastTabView()
+            case .library: RadioTabView()
             }
         }
     }
@@ -521,6 +524,75 @@ struct DiscoverTabView: View {
     }
 }
 
+// MARK: - 广播页（最近 / 经常收听）
+
+struct BroadcastTabView: View {
+    @EnvironmentObject private var store: RadioStore
+
+    var body: some View {
+        let recent = store.recentStations()
+        let frequent = store.frequentStations()
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 30) {
+                if !recent.isEmpty { recentSection(recent) }
+                if !frequent.isEmpty { frequentSection(frequent) }
+                if recent.isEmpty && frequent.isEmpty { emptyState }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 0)
+            .padding(.bottom, 108)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 20, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .navigationTitle("")
+    }
+
+    private func recentSection(_ list: [RadioStation]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: "最近收听", showsChevron: true)
+            HorizontalCarousel {
+                HStack(spacing: 16) {
+                    ForEach(list) { station in
+                        StationCard(station: station)
+                            .frame(width: 150)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .frame(height: 188)
+        }
+    }
+
+    private func frequentSection(_ list: [RadioStation]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: "经常收听", showsChevron: true)
+            HorizontalCarousel {
+                HStack(spacing: 16) {
+                    ForEach(list) { station in
+                        StationCard(station: station)
+                            .frame(width: 150)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .frame(height: 188)
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.system(size: 44)).foregroundStyle(.secondary)
+            Text("还没有收听记录").font(.title3).fontWeight(.semibold)
+            Text("在发现或资料库中打开电台，这里会显示最近和经常收听的台。")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .padding(60)
+    }
+}
+
 // MARK: - 发现页子视图
 
 struct SectionHeader: View {
@@ -592,9 +664,9 @@ struct StationCard: View {
     }
 }
 
-// MARK: - 广播页（订阅电台）
+// MARK: - 资料库页（订阅电台分组浏览）
 
-/// 广播页宫格画廊卡片：台标在上，名称/地区在下，无卡片底色块，左对齐（对标发现页横向卡片样式）。
+/// 资料库宫格画廊卡片：台标在上，名称/地区在下，无卡片底色块，左对齐（对标发现页横向卡片样式）。
 struct StationGridCard: View {
     let station: RadioStation
     let playing: Bool
@@ -630,7 +702,7 @@ struct StationGridCard: View {
     }
 }
 
-/// 广播页分组画廊：按地区分组，每组标题 + 一行横向可滑动卡片。
+/// 资料库分组画廊：按地区分组，每组标题 + 一行横向可滑动卡片。
 struct StationGridView: View {
     let stations: [RadioStation]
 
@@ -704,7 +776,7 @@ struct RadioTabView: View {
         }
     }
 
-    /// 进入广播页默认选中首个订阅源；仅当当前选中的源已失效（首次进入或被删）时回落首项，不覆盖用户已选。
+    /// 进入资料库页默认选中首个订阅源；仅当当前选中的源已失效（首次进入或被删）时回落首项，不覆盖用户已选。
     private func selectFirstSubscription() {
         guard !store.subs.contains(where: { $0.id == store.activeFilter }) else { return }
         store.activeFilter = store.subs.first?.id ?? "all"

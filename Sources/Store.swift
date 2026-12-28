@@ -445,6 +445,28 @@ final class RadioStore: ObservableObject {
         return dict
     }
 
+    // MARK: 广播页（最近 / 经常收听）
+
+    /// 按 id 顺序映射到当前电台，过滤已不在列表中的台。
+    private func stations(by ids: [String]) -> [RadioStation] {
+        var map: [String: RadioStation] = [:]
+        for s in stations { map[s.id] = s }
+        return ids.compactMap { map[$0] }
+    }
+
+    /// 广播页「最近收听」：按最近收听顺序。
+    func recentStations(_ limit: Int = 20) -> [RadioStation] {
+        let ids = PlaybackStore.load().recentIds ?? []
+        return Array(stations(by: ids).prefix(limit))
+    }
+
+    /// 广播页「经常收听」：按累计起播次数降序。
+    func frequentStations(_ limit: Int = 20) -> [RadioStation] {
+        let counts = PlaybackStore.load().playCounts ?? [:]
+        let ordered = counts.sorted { $0.value > $1.value }.map(\.key)
+        return Array(stations(by: ordered).prefix(limit))
+    }
+
     // MARK: 发现页
 
     /// 发现页「新鲜上线」：优先展示源站标记为新上线的电台，不足时补其余电台。

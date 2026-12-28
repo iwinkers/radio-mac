@@ -45,13 +45,18 @@ final class PlayerManager: ObservableObject {
         recent.removeAll { $0 == station.id }
         recent.insert(station.id, at: 0)
         if recent.count > 20 { recent = Array(recent.prefix(20)) }
+        // 累计起播次数，供「经常收听」排序。
+        var counts = PlaybackStore.load().playCounts ?? [:]
+        counts[station.id, default: 0] += 1
         // 先落播放状态；台标主色放后台读盘解码后异步回填，避免起播主线程同步 IO/解码。
-        PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent, accentHex: nil)
+        PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent,
+                           playCounts: counts, accentHex: nil)
         Task.detached { [weak self] in
             let hex = PlaybackStore.accentHex(for: Self.logoData(station))
             await MainActor.run {
                 guard let self, self.current?.id == station.id else { return }
-                PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent, accentHex: hex)
+                PlaybackStore.save(currentId: station.id, isPlaying: true, recentIds: recent,
+                                   playCounts: counts, accentHex: hex)
             }
         }
     }
