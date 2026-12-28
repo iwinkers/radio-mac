@@ -53,7 +53,9 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        Form {
+        ZStack {
+            GlassBackground().ignoresSafeArea()
+            Form {
             Section {
                 HStack(alignment: .center, spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -88,7 +90,7 @@ struct SettingsView: View {
                     } label: {
                         Label("刷新", systemImage: "arrow.triangle.2.circlepath")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.bordered)
                     .disabled(store.isBusy)
                 }
                 HStack(alignment: .center, spacing: 16) {
@@ -105,7 +107,7 @@ struct SettingsView: View {
                     } label: {
                         Label("立即同步", systemImage: "cloud")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.bordered)
                     .disabled(cloudSync.state == .syncing)
                 }
             } header: {
@@ -136,7 +138,7 @@ struct SettingsView: View {
                                     .monospacedDigit()
                                     .frame(minWidth: 54)
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.bordered)
                         }
                         Divider()
                             .frame(height: 20)
@@ -158,7 +160,7 @@ struct SettingsView: View {
                         } label: {
                             Label("开始", systemImage: "play.circle")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.borderedProminent)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
@@ -187,19 +189,22 @@ struct SettingsView: View {
                     } label: {
                         Label("添加订阅源", systemImage: "plus")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.bordered)
                     Button {
                         showImport = true
                     } label: {
                         Label("导入本地", systemImage: "folder")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.bordered)
                 }
             } header: {
                 Text("订阅源")
             }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .frame(width: 560)
         }
-        .formStyle(.grouped)
         .frame(width: 560)
         .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
         .sheet(isPresented: $showImport) { ImportLocalSheet() }
@@ -252,8 +257,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             .environmentObject(SleepTimer.shared))
         let w = NSWindow(contentViewController: host)
         w.title = "设置"
-        w.styleMask = [.titled, .closable]
-        w.titlebarAppearsTransparent = false
+        w.styleMask = [.titled, .closable, .fullSizeContentView]
+        w.titlebarAppearsTransparent = true
+        w.isOpaque = false
+        w.backgroundColor = .clear
         w.isReleasedWhenClosed = false
         w.delegate = self
         if let cv = w.contentView {
