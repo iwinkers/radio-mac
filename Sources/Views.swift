@@ -523,7 +523,7 @@ struct BroadcastTabView: View {
     private func favoriteSection(_ list: [RadioStation]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "收藏", showsChevron: true)
-            ScrollView(.horizontal, showsIndicators: false) {
+            HorizontalCarousel {
                 HStack(spacing: 12) {
                     ForEach(Array(list.enumerated()), id: \.element.id) { _, station in
                         StationGridCard(
