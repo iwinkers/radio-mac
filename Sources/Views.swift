@@ -705,11 +705,10 @@ struct StationGridView: View {
     }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 18) {
+        LazyVStack(alignment: .leading, spacing: 30) {
             ForEach(groups, id: \.name) { group in
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
                     SectionHeader(title: group.name, showsChevron: true)
-                        .padding(.horizontal, 16)
                     HorizontalCarousel {
                         HStack(spacing: 12) {
                             ForEach(group.items) { s in
@@ -720,7 +719,7 @@ struct StationGridView: View {
                                     .frame(width: 128)
                             }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 2)
                     }
                     .frame(height: 176)
                 }
@@ -751,6 +750,7 @@ struct RadioTabView: View {
                     StationGridView(stations: list)
                 }
             }
+            .padding(.horizontal, 24)
             .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -784,7 +784,6 @@ struct RadioTabView: View {
             PageTitle(title: "资料库")
             chips.frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 16)
     }
 
     /// 订阅源切换：AppKit 原生分段控件（NSSegmentedControl），事件走 responder chain，
