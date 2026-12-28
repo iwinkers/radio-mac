@@ -20,7 +20,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         switch self {
         case .discover: "globe"
         case .broadcast: "dot.radiowaves.left.and.right"
-        case .library: "bookshelf"
+        case .library: "books.vertical"
         }
     }
 }
