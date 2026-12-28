@@ -113,16 +113,9 @@ struct SettingsView: View {
             }
             Section {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("睡眠定时")
-                            Text("到点自动停止电台播放，适合睡前听。")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 12)
-                        if sleep.isActive {
+                    if sleep.isActive {
+                        HStack {
+                            Spacer()
                             Label(sleep.remainingText, systemImage: "clock.fill")
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
@@ -134,7 +127,7 @@ struct SettingsView: View {
                             .buttonStyle(.borderless)
                         }
                     }
-                    HStack(spacing: 8) {
+                    HStack(alignment: .center, spacing: 10) {
                         ForEach(SleepTimer.presets, id: \.self) { min in
                             Button {
                                 sleep.start(minutes: min)
@@ -147,10 +140,16 @@ struct SettingsView: View {
                         }
                         Divider()
                             .frame(height: 20)
-                        TextField("分钟", text: $customMinutes)
-                            .frame(width: 52)
-                            .textFieldStyle(.roundedBorder)
-                            .monospacedDigit()
+                        VStack(spacing: 2) {
+                            TextField("", text: $customMinutes)
+                                .frame(width: 52)
+                                .textFieldStyle(.roundedBorder)
+                                .monospacedDigit()
+                            Text("分钟")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 52)
+                        }
                         Button {
                             if let m = Int(customMinutes.trimmingCharacters(in: .whitespaces)),
                                (1...180).contains(m) {
@@ -161,6 +160,7 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.borderless)
                     }
+                    .frame(maxWidth: .infinity, alignment: .center)
                 }
             } header: {
                 Text("睡眠定时")
