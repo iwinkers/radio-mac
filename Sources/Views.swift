@@ -442,7 +442,6 @@ struct DiscoverTabView: View {
                             .frame(width: 128)
                     }
                 }
-                .padding(.horizontal, 2)
             }
             .frame(height: 176)
         }
@@ -462,7 +461,6 @@ struct DiscoverTabView: View {
                             .frame(width: 128)
                     }
                 }
-                .padding(.horizontal, 2)
             }
             .frame(height: 176)
         }
@@ -482,7 +480,6 @@ struct DiscoverTabView: View {
                             .frame(width: 128)
                     }
                 }
-                .padding(.horizontal, 2)
             }
             .frame(height: 176)
         }
@@ -552,7 +549,6 @@ struct BroadcastTabView: View {
                             return true
                         }
                 }
-                .padding(.horizontal, 2)
             }
             .frame(height: 176)
         }
@@ -571,7 +567,6 @@ struct BroadcastTabView: View {
                             .frame(width: 128)
                     }
                 }
-                .padding(.horizontal, 2)
             }
             .frame(height: 176)
         }
@@ -591,7 +586,6 @@ struct BroadcastTabView: View {
                             .frame(width: 128)
                     }
                 }
-                .padding(.horizontal, 2)
             }
             .frame(height: 176)
         }
@@ -717,7 +711,6 @@ struct StationGridView: View {
                                     .frame(width: 128)
                             }
                         }
-                        .padding(.horizontal, 2)
                     }
                     .frame(height: 176)
                 }
