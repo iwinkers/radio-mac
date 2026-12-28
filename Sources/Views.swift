@@ -729,7 +729,7 @@ struct RadioTabView: View {
     var body: some View {
         let list = store.filteredStations()
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 30) {
                 headerRow
                 if store.stations.isEmpty {
                     emptyState
@@ -770,9 +770,9 @@ struct RadioTabView: View {
         store.stationCountBySub()
     }
 
-    /// 标题行：左上角大标题居左，分段控件居右，二者并排不叠层（避免标题框架盖住分段热区）。
+    /// 标题行：左上角大标题居左，分段控件居右，二者顶对齐并排（与发现/广播页标题基线齐平）。
     private var headerRow: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .top) {
             PageTitle(title: "资料库")
             Spacer(minLength: 16)
             chips
@@ -794,7 +794,6 @@ struct RadioTabView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .tint(pillColor)
-        .frame(maxWidth: .infinity)
         .onChange(of: selected) { _, nv in
             store.activeFilter = nv
         }
