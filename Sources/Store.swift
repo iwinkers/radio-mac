@@ -493,6 +493,21 @@ final class RadioStore: ObservableObject {
         Array(stations(by: favorites).prefix(limit))
     }
 
+    /// 收藏拖拽排序：把 draggedId 移到目标台之前/之后；targetId 为 nil 时追加到末尾。
+    func moveFavorite(draggedId: String, to targetId: String?, after: Bool) {
+        guard let from = favorites.firstIndex(of: draggedId) else { return }
+        let id = favorites.remove(at: from)
+        var insertAt: Int
+        if let targetId, let t = favorites.firstIndex(of: targetId) {
+            insertAt = after ? t + 1 : t
+        } else {
+            insertAt = favorites.count
+        }
+        insertAt = min(insertAt, favorites.count)
+        favorites.insert(id, at: insertAt)
+        save()
+    }
+
     // MARK: 发现页
 
     /// 发现页「新鲜上线」：优先展示源站标记为新上线的电台，不足时补其余电台。

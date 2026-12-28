@@ -528,16 +528,31 @@ struct BroadcastTabView: View {
     private func favoriteSection(_ list: [RadioStation]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "收藏", showsChevron: true)
-            HorizontalCarousel {
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
-                    ForEach(list) { station in
+                    ForEach(Array(list.enumerated()), id: \.element.id) { _, station in
                         StationGridCard(
                             station: station,
                             playing: player.current?.id == station.id,
                             onTap: { player.play(station) },
                             epgTitle: epgTitle(for: station))
                             .frame(width: 128)
+                            .draggable(station.id)
+                            .dropDestination(for: String.self) { ids, location in
+                                guard let dragged = ids.first, dragged != station.id else { return false }
+                                store.moveFavorite(draggedId: dragged, to: station.id, after: location.x > 64)
+                                return true
+                            }
                     }
+                    // 末尾落点：拖拽到此追加到收藏末尾。
+                    Rectangle()
+                        .fill(Color.clear)
+                        .frame(width: 12, height: 176)
+                        .dropDestination(for: String.self) { ids, _ in
+                            guard let dragged = ids.first else { return false }
+                            store.moveFavorite(draggedId: dragged, to: nil, after: true)
+                            return true
+                        }
                 }
                 .padding(.horizontal, 2)
             }
