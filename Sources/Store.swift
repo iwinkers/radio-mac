@@ -440,7 +440,14 @@ final class RadioStore: ObservableObject {
             if map[g] == nil { order.append(g) }
             map[g, default: []].append(s)
         }
-        return order.map { ($0, map[$0] ?? []) }
+        // 中国相关地区分组置顶，外国地区在后；两组内部均保持电台首次出现的原顺序，组内不重排。
+        func isChina(_ name: String, _ items: [RadioStation]) -> Bool {
+            if name.trimmingCharacters(in: .whitespaces).hasPrefix("中国") { return true }
+            return items.contains { $0.tags.trimmingCharacters(in: .whitespaces) == "中国" }
+        }
+        let cn = order.filter { isChina($0, map[$0] ?? []) }
+        let foreign = order.filter { !isChina($0, map[$0] ?? []) }
+        return (cn + foreign).map { ($0, map[$0] ?? []) }
     }
 
     /// 各订阅源电台数量：随 stations 缓存，避免每次界面重算全量遍历计数。
