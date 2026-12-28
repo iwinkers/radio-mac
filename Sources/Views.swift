@@ -420,7 +420,7 @@ struct DiscoverTabView: View {
                 if !upcoming.isEmpty { upcomingSection(upcoming) }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 0)
+            .padding(.top, 24)
             .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -505,7 +505,7 @@ struct BroadcastTabView: View {
                 if favorites.isEmpty && recent.isEmpty && frequent.isEmpty { emptyState }
             }
             .padding(.horizontal, 24)
-            .padding(.top, 0)
+            .padding(.top, 24)
             .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -742,6 +742,7 @@ struct RadioTabView: View {
                 }
             }
             .padding(.horizontal, 24)
+            .padding(.top, 24)
             .padding(.bottom, 108)
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -769,25 +770,30 @@ struct RadioTabView: View {
         store.stationCountBySub()
     }
 
-    /// 标题行：左上角大标题居左，分段控件保持整行水平居中，二者同一水平线。
+    /// 标题行：左上角大标题居左，分段控件居右，二者并排不叠层（避免标题框架盖住分段热区）。
     private var headerRow: some View {
-        ZStack(alignment: .leading) {
+        HStack(alignment: .center) {
             PageTitle(title: "资料库")
-            chips.frame(maxWidth: .infinity)
+            Spacer(minLength: 16)
+            chips
         }
     }
 
-    /// 订阅源切换：AppKit 原生分段控件（NSSegmentedControl），事件走 responder chain，
-    /// 不经过 SwiftUI 手势桥接，规避快速连续点击/与 ScrollView 滚动手势竞争时 mouseUp 丢失。
+    /// 选中段配色（沿用原胶囊紫 RGB 108,108,221）。
+    private let pillColor = Color(red: 108 / 255, green: 108 / 255, blue: 221 / 255)
+
+    /// 订阅源切换：系统原生分段控件（Picker(.segmented)），事件走 responder chain，
+    /// 不经过 SwiftUI 自绘 Button 手势桥接，规避滚动视图内 mouseUp 丢失、
+    /// 与滚动手势竞争导致的点击失灵；外观跟随系统液态玻璃。
     private var chips: some View {
-        HStack {
-            PillSegmentedControl(
-                selection: $selected,
-                items: store.subs.map { sub in
-                    (id: sub.id, title: "\(sub.name)  \(subCount[sub.id] ?? 0)")
-                }
-            )
+        Picker("", selection: $selected) {
+            ForEach(store.subs, id: \.id) { sub in
+                Text("\(sub.name)  \(subCount[sub.id] ?? 0)").tag(sub.id)
+            }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .tint(pillColor)
         .frame(maxWidth: .infinity)
         .onChange(of: selected) { _, nv in
             store.activeFilter = nv
