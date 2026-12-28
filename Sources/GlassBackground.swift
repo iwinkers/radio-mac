@@ -57,6 +57,6 @@ struct SidebarMaterial: NSViewRepresentable {
     }
 
     func updateNSView(_ fx: NSVisualEffectView, context: Context) {
-        fx.material = context.environment.colorScheme == .dark ? .windowBackground : .underWindowBackground
+        fx.material = .underWindowBackground
     }
 }

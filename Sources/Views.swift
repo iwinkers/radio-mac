@@ -104,17 +104,14 @@ struct RootView: View {
 
 struct SidebarView: View {
     @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.colorScheme) private var colorScheme
     @Binding var selection: SidebarTab?
     @Binding var search: String
     @FocusState private var searchFocused: Bool
-    @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
+    @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.0
 
-    /// 实底板颜色：深色取更沉的深炭、浅色取窗口底色；与材料拉开色差，避免滑杆两端看不出区别。
+    /// 实底板颜色：直接取系统窗口底色；纯玻璃（0）时不叠，滑到 1 才盖满。
     private var sidebarSolidColor: Color {
-        colorScheme == .dark
-            ? Color(NSColor(red: 0.085, green: 0.085, blue: 0.095, alpha: 1))
-            : Color(NSColor.windowBackgroundColor)
+        Color(nsColor: .windowBackgroundColor)
     }
 
     var body: some View {
@@ -127,12 +124,13 @@ struct SidebarView: View {
         }
         .background(
             ZStack {
-                // 底层玻璃材料：实底程度越高越淡出，让桌面不再透进来
+                // 完整 behindWindow 毛玻璃：不随实底程度衰减，保证能透出下层颜色
                 SidebarMaterial()
-                    .opacity(1 - sidebarOpacity)
-                // 实色板：随实底程度显现，盖住材料透出的桌面/壁纸
+                    .allowsHitTesting(false)
+                // 实色板：按不透明度叠在玻璃之上，0 纯玻璃、1 盖满
                 sidebarSolidColor
                     .opacity(sidebarOpacity)
+                    .allowsHitTesting(false)
             }
             .ignoresSafeArea(.container, edges: .top)
         )

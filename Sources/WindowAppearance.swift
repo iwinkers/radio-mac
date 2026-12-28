@@ -31,7 +31,7 @@ struct SettingsView: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var sleep: SleepTimer
     @ObservedObject private var cloudSync = CloudSync.shared
-    @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
+    @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.0
     @State private var showAdd = false
     @State private var showImport = false
     @State private var editTarget: Subscription?
