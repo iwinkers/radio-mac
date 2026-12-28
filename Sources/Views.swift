@@ -284,9 +284,6 @@ struct SidebarRow: View {
 }
 
 struct BrandHeader: View {
-    @EnvironmentObject private var store: RadioStore
-    @ObservedObject private var cloudSync = CloudSync.shared
-
     private var versionText: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "1.6"
@@ -294,33 +291,6 @@ struct BrandHeader: View {
             return "\(short) (\(build))"
         }
         return short
-    }
-
-    private var syncIcon: String {
-        switch cloudSync.state {
-        case .syncing: return "arrow.triangle.2.circlepath"
-        case .error: return "exclamationmark.icloud"
-        default: return "cloud"
-        }
-    }
-
-    private var syncColor: Color {
-        switch cloudSync.state {
-        case .error: return .red
-        case .unavailable: return .secondary
-        case .idle: return .secondary
-        default: return .blue
-        }
-    }
-
-    private var syncTip: String {
-        switch cloudSync.state {
-        case .unavailable: return "iCloud 不可用"
-        case .idle: return "iCloud 同步就绪"
-        case .syncing: return "正在同步…"
-        case .synced: return "已同步到 iCloud"
-        case .error: return "同步失败"
-        }
     }
 
     var body: some View {
@@ -348,22 +318,6 @@ struct BrandHeader: View {
                     .buttonStyle(.plain)
                     .focusable(false)
                     .help("检查更新")
-                    Button { Task { await store.refreshAll() } } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("刷新订阅电台与节目单")
-                    .disabled(store.isBusy)
-                    Button { store.syncNow() } label: {
-                        Image(systemName: syncIcon)
-                            .font(.system(size: 12))
-                            .foregroundStyle(syncColor)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(syncTip)
-                    .disabled(cloudSync.state == .syncing)
                 }
             }
             .frame(height: 40)

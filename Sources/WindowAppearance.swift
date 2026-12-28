@@ -30,6 +30,7 @@ enum WindowAppearance {
 struct SettingsView: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var sleep: SleepTimer
+    @ObservedObject private var cloudSync = CloudSync.shared
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
     @State private var showAdd = false
     @State private var showImport = false
@@ -39,6 +40,16 @@ struct SettingsView: View {
 
     private var opacityPercent: String {
         "\(Int((sidebarOpacity * 100).rounded()))%"
+    }
+
+    private var syncStatusText: String {
+        switch cloudSync.state {
+        case .unavailable: return "iCloud 不可用"
+        case .idle: return "iCloud 同步就绪"
+        case .syncing: return "正在同步…"
+        case .synced: return "已同步到 iCloud"
+        case .error(let msg): return "同步失败：\(msg)"
+        }
     }
 
     var body: some View {
@@ -61,6 +72,44 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 40, alignment: .trailing)
                 }
+            }
+            Section {
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("刷新订阅")
+                        Text("重新拉取订阅电台列表与节目单。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Button {
+                        Task { await store.refreshAll() }
+                    } label: {
+                        Label("刷新", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(store.isBusy)
+                }
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("iCloud 同步")
+                        Text(syncStatusText)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 12)
+                    Button {
+                        store.syncNow()
+                    } label: {
+                        Label("立即同步", systemImage: "cloud")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(cloudSync.state == .syncing)
+                }
+            } header: {
+                Text("通用")
             }
             Section {
                 VStack(alignment: .leading, spacing: 10) {
