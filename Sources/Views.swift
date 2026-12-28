@@ -415,6 +415,7 @@ struct DiscoverTabView: View {
         let upcoming = sections.upcoming
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
+                PageTitle(title: "发现")
                 freshSection
                 if !live.isEmpty { liveSection(live) }
                 if !upcoming.isEmpty { upcomingSection(upcoming) }
@@ -489,6 +490,7 @@ struct BroadcastTabView: View {
         let frequent = store.frequentStations()
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
+                PageTitle(title: "广播")
                 if !favorites.isEmpty { favoriteSection(favorites) }
                 if !recent.isEmpty { recentSection(recent) }
                 if !frequent.isEmpty { frequentSection(frequent) }
@@ -581,6 +583,17 @@ struct SectionHeader: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// 主面板左上角的页面级大标题
+struct PageTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 26, weight: .bold))
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -734,6 +747,8 @@ struct RadioTabView: View {
         let list = store.filteredStations()
         ScrollView {
             VStack(spacing: 12) {
+                PageTitle(title: "资料库")
+                    .padding(.horizontal, 16)
                 chips
                 if store.stations.isEmpty {
                     emptyState
