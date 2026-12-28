@@ -63,50 +63,54 @@ struct SettingsView: View {
                 }
             }
             Section {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("睡眠定时")
-                        Text("到点自动停止电台播放，适合睡前听。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
-                    if sleep.isActive {
-                        Label(sleep.remainingText, systemImage: "clock.fill")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        Button {
-                            sleep.cancel()
-                        } label: {
-                            Label("取消定时", systemImage: "xmark.circle")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("睡眠定时")
+                            Text("到点自动停止电台播放，适合睡前听。")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .buttonStyle(.borderless)
-                    } else {
-                        HStack(spacing: 8) {
-                            ForEach(SleepTimer.presets, id: \.self) { min in
-                                Button {
-                                    sleep.start(minutes: min)
-                                } label: {
-                                    Text("\(min) 分钟")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                            Divider()
-                            TextField("分钟", text: $customMinutes)
-                                .frame(width: 52)
-                                .textFieldStyle(.roundedBorder)
+                        Spacer(minLength: 12)
+                        if sleep.isActive {
+                            Label(sleep.remainingText, systemImage: "clock.fill")
                                 .monospacedDigit()
+                                .foregroundStyle(.secondary)
                             Button {
-                                if let m = Int(customMinutes.trimmingCharacters(in: .whitespaces)),
-                                   (1...180).contains(m) {
-                                    sleep.start(minutes: m)
-                                }
+                                sleep.cancel()
                             } label: {
-                                Label("开始", systemImage: "play.circle")
+                                Label("取消定时", systemImage: "xmark.circle")
                             }
                             .buttonStyle(.borderless)
                         }
+                    }
+                    HStack(spacing: 8) {
+                        ForEach(SleepTimer.presets, id: \.self) { min in
+                            Button {
+                                sleep.start(minutes: min)
+                            } label: {
+                                Text("\(min) 分钟")
+                                    .monospacedDigit()
+                                    .frame(minWidth: 54)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        Divider()
+                            .frame(height: 20)
+                        TextField("分钟", text: $customMinutes)
+                            .frame(width: 52)
+                            .textFieldStyle(.roundedBorder)
+                            .monospacedDigit()
+                        Button {
+                            if let m = Int(customMinutes.trimmingCharacters(in: .whitespaces)),
+                               (1...180).contains(m) {
+                                sleep.start(minutes: m)
+                            }
+                        } label: {
+                            Label("开始", systemImage: "play.circle")
+                        }
+                        .buttonStyle(.borderless)
                     }
                 }
             } header: {
