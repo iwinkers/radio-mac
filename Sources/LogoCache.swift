@@ -31,8 +31,8 @@ final class LogoCache {
             .appendingPathComponent("电台", isDirectory: true)
             .appendingPathComponent("logos", isDirectory: true)
         try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
-        memory.countLimit = 300
-        memory.totalCostLimit = 30 * 1024 * 1024
+        memory.countLimit = 600
+        memory.totalCostLimit = 80 * 1024 * 1024
     }
 
     private func fileURL(for key: String) -> URL {
@@ -103,18 +103,25 @@ final class LogoCache {
         return w * h * 4
     }
 
-    /// 后台批量预取台标：已在缓存的跳过，仅下载未命中项并写磁盘，不占内存缓存。
+    /// 后台批量预取台标：内存/磁盘已有均跳过，仅下载缺失项并写磁盘，不占内存缓存。
     func prefetch(_ urls: [String]) {
         let keys = Set(urls.compactMap { normalizedKey($0) })
         prefetchQueue.async {
             let semaphore = DispatchSemaphore(value: 6)
             for key in keys {
                 guard let url = URL(string: key) else { continue }
+                let file = self.fileURL(for: key)
                 semaphore.wait()
+                // 磁盘已有非空文件即跳过重复下载；损坏文件由 load 链路兜底重下。
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+                   let size = attrs[.size] as? Int, size > 0 {
+                    semaphore.signal()
+                    continue
+                }
                 self.session.dataTask(with: RadioHTTP.request(for: url)) { data, _, _ in
                     defer { semaphore.signal() }
                     guard let data, CGImageSourceCreateWithData(data as CFData, nil) != nil else { return }
-                    try? data.write(to: self.fileURL(for: key))
+                    try? data.write(to: file)
                 }.resume()
             }
         }

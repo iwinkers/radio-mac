@@ -921,6 +921,16 @@ struct LogoView: View {
 
     private var cornerRadius: CGFloat { size * 0.2237 }
 
+    init(url: String, size: CGFloat = 46, showsBackground: Bool = true) {
+        self.url = url
+        self.size = size
+        self.showsBackground = showsBackground
+        // 首帧直接带上内存缓存命中的图，避免 onAppear 之前先闪一帧占位图标。
+        let cached = LogoCache.shared.cachedImage(for: url)
+        _image = State(initialValue: cached)
+        _opaque = State(initialValue: cached.map { Self.isOpaque($0) } ?? false)
+    }
+
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(showsBackground ? Color.white : Color.clear)
@@ -948,8 +958,13 @@ struct LogoView: View {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .onAppear { load() }
             .onChange(of: url) { _, newURL in
-                // 复用单元格切台：清掉旧台标，按新 url 重新加载，避免旧图残留。
-                image = nil
+                // 复用单元格切台：内存命中先填新台标，未命中再清旧图，避免旧图残留或闪帧。
+                if let cached = LogoCache.shared.cachedImage(for: newURL) {
+                    image = cached
+                    opaque = Self.isOpaque(cached)
+                } else {
+                    image = nil
+                }
                 load(newURL)
             }
     }
