@@ -35,7 +35,7 @@ struct PillSegmentedControl: View {
                         .lineLimit(1)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 7)
-                        .contentShape(Capsule())
+                        .contentShape(Rectangle())
                         .background {
                             GeometryReader { proxy in
                                 Color.clear.preference(

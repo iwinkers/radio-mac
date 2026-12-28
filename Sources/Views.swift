@@ -770,30 +770,25 @@ struct RadioTabView: View {
         store.stationCountBySub()
     }
 
-    /// 标题行：左上角大标题居左，分段控件居右，二者顶对齐并排（与发现/广播页标题基线齐平）。
+    /// 标题行：左上角大标题居左，分段控件整行水平居中，二者同一水平线。
     private var headerRow: some View {
-        HStack(alignment: .top) {
+        ZStack(alignment: .leading) {
             PageTitle(title: "资料库")
-            Spacer(minLength: 16)
-            chips
+            chips.frame(maxWidth: .infinity)
         }
     }
 
-    /// 选中段配色（沿用原胶囊紫 RGB 108,108,221）。
-    private let pillColor = Color(red: 108 / 255, green: 108 / 255, blue: 221 / 255)
-
-    /// 订阅源切换：系统原生分段控件（Picker(.segmented)），事件走 responder chain，
-    /// 不经过 SwiftUI 自绘 Button 手势桥接，规避滚动视图内 mouseUp 丢失、
-    /// 与滚动手势竞争导致的点击失灵；外观跟随系统液态玻璃。
+    /// 订阅源切换：胶囊分段控件（选中段浮起紫胶囊 + 滑动过渡），整行居中排列。
     private var chips: some View {
-        Picker("", selection: $selected) {
-            ForEach(store.subs, id: \.id) { sub in
-                Text("\(sub.name)  \(subCount[sub.id] ?? 0)").tag(sub.id)
-            }
+        HStack {
+            PillSegmentedControl(
+                selection: $selected,
+                items: store.subs.map { sub in
+                    (id: sub.id, title: "\(sub.name)  \(subCount[sub.id] ?? 0)")
+                }
+            )
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .tint(pillColor)
+        .frame(maxWidth: .infinity)
         .onChange(of: selected) { _, nv in
             store.activeFilter = nv
         }
