@@ -8,7 +8,7 @@ final class SleepTimer: ObservableObject {
     static let shared = SleepTimer()
 
     /// 可选时长（分钟）
-    static let presets: [Int] = [10, 15, 30, 45, 60]
+    static let presets: [Int] = [10, 30, 60, 90, 120]
 
     @Published var remainingSeconds: Int = 0
     private var timer: Timer?
