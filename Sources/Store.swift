@@ -81,8 +81,21 @@ final class RadioStore: ObservableObject {
     // MARK: 持久化
 
     private func load() {
-        guard let data = try? Data(contentsOf: dbURL),
-              let snap = try? JSONDecoder().decode(RadioSnapshot.self, from: data) else { return }
+        // 主快照损坏 / 截断时，依次回退容器副本、上一份备份快照，避免整库（含订阅源）回到空状态。
+        let backupURL = dbURL.deletingLastPathComponent().appendingPathComponent("radio.json.bak")
+        let candidates = [
+            dbURL,
+            PlaybackStore.containerDocs.appendingPathComponent("radio.json"),
+            backupURL,
+        ]
+        var snap: RadioSnapshot?
+        for url in candidates {
+            guard let data = try? Data(contentsOf: url),
+                  let decoded = try? JSONDecoder().decode(RadioSnapshot.self, from: data) else { continue }
+            snap = decoded
+            break
+        }
+        guard let snap else { return }
         subs = snap.subs
         stations = snap.stations
         favs = Set(snap.favs)
@@ -660,7 +673,13 @@ private func writeSnapshotsToDisk(_ snap: RadioSnapshot, _ widget: RadioSnapshot
         try? data.write(to: url, options: atomic ? .atomic : [])
     }
     if let full = try? JSONEncoder().encode(snap) {
-        write(full, mainURL, atomic: false)
+        // 写新主快照前，把现有完好的主快照留一份 .bak 备份，供下次启动损坏时兜底恢复。
+        let backupURL = mainURL.deletingLastPathComponent().appendingPathComponent("radio.json.bak")
+        if fm.fileExists(atPath: mainURL.path) {
+            try? fm.removeItem(at: backupURL)
+            try? fm.copyItem(at: mainURL, to: backupURL)
+        }
+        write(full, mainURL, atomic: true)
         write(full, docs.appendingPathComponent("radio.json"), atomic: true)
     }
     if let mini = try? JSONEncoder().encode(widget) {
