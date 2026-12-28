@@ -6,9 +6,6 @@ final class RadioStore: ObservableObject {
 
     @Published var subs: [Subscription] = []
     @Published var stations: [RadioStation] = []
-    @Published var favs: Set<String> = []
-    /// 收藏电台的手动顺序（favOrder 内的 id 均属于 favs）。
-    @Published var favOrder: [String] = []
     @Published var epg: EPGStore = EPGStore(byId: [:], byName: [:])
     @Published var activeFilter: String = "all"
     @Published var search = ""
@@ -25,9 +22,6 @@ final class RadioStore: ObservableObject {
     private static let remoteFailTTL: TimeInterval = 300
     /// 解析后的节目单缓存（按 station.id）；stations / epg / 远程节目单变化时失效。
     private var programCache: [String: [ProgramItem]] = [:]
-    /// 派生列表缓存：favStations / orderedFavStations 在 favs/favOrder/stations 变化时失效。
-    private var favCache: [RadioStation]?
-    private var orderedFavCache: [RadioStation]?
     /// 各订阅源台数统计缓存：stations 变化时失效。
     private var subCountCache: [String: Int]?
     /// 电台列表内容版本号：stations 增删/替换时递增，供视图层判断分类/统计缓存是否过期。
@@ -98,8 +92,6 @@ final class RadioStore: ObservableObject {
         guard let snap else { return }
         subs = snap.subs
         stations = snap.stations
-        favs = Set(snap.favs)
-        favOrder = (snap.favOrder ?? []).filter { favs.contains($0) }
         freshIds = Set(snap.freshIds ?? [])
         epg = snap.epg
         remotePrograms = snap.remotePrograms ?? [:]
@@ -135,16 +127,16 @@ final class RadioStore: ObservableObject {
     /// 进程退出时同步兜底落盘（WillTerminate 来不及等待后台任务）。
     func persistNowSync() {
         persistTask?.cancel()
-        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs),
-                                 favOrder: favOrder, freshIds: Array(freshIds),
+        let snap = RadioSnapshot(subs: subs, stations: stations,
+                                 freshIds: Array(freshIds),
                                  epg: epg, remotePrograms: remotePrograms)
         writeSnapshotsToDisk(snap, makeWidgetSnapshot(), mainURL: dbURL, docs: PlaybackStore.containerDocs)
     }
 
     /// 在后台队列完成全量编码与两份文件写盘，主线程只做值拷贝。
     private func persist() async {
-        let snap = RadioSnapshot(subs: subs, stations: stations, favs: Array(favs),
-                                 favOrder: favOrder, freshIds: Array(freshIds),
+        let snap = RadioSnapshot(subs: subs, stations: stations,
+                                 freshIds: Array(freshIds),
                                  epg: epg, remotePrograms: remotePrograms)
         let widgetSnap = makeWidgetSnapshot()
         let mainURL = dbURL
@@ -155,11 +147,11 @@ final class RadioStore: ObservableObject {
         }.value
     }
 
-    /// 精简 Widget 快照：只保留组件会引用的电台（当前台、最近收听、收藏）；
+    /// 精简 Widget 快照：只保留组件会引用的电台（当前台、最近收听）；
     /// 节目单库与远程单也按这些台裁剪，避免全量 EPG 塞进只含少量台的组件快照。
     private func makeWidgetSnapshot() -> RadioSnapshot {
         let pb = PlaybackStore.load()
-        var ids = Set(favs)
+        var ids = Set<String>()
         if let c = pb.currentId { ids.insert(c) }
         if let rec = pb.recentIds { ids.formUnion(rec) }
         let kept = stations.filter { ids.contains($0.id) }
@@ -170,8 +162,7 @@ final class RadioStore: ObservableObject {
             byId: epg.byId.filter { keepTvgIds.contains($0.key) },
             byName: epg.byName.filter { keepNames.contains($0.key) })
         let slimRemote = remotePrograms.filter { keptIds.contains($0.key) }
-        return RadioSnapshot(subs: [], stations: kept, favs: Array(favs),
-                             favOrder: favOrder, freshIds: nil,
+        return RadioSnapshot(subs: [], stations: kept, freshIds: nil,
                              epg: slimEpg, remotePrograms: slimRemote)
     }
 
@@ -184,38 +175,25 @@ final class RadioStore: ObservableObject {
 
     // MARK: iCloud 同步
 
-    /// 合并云端快照到本地：收藏取并集，顺序以本地优先、远程新增追加，订阅按 URL 去重合并。
+    /// 合并云端快照到本地：订阅按 URL 去重合并。
     private func mergeFromCloud() {
         guard let remote = cloud.pull() else {
             if !cloud.isAvailable { cloud.state = .unavailable }
             return
         }
         remoteMtime = cloud.remoteModificationDate()
-        favs.formUnion(remote.favs)
-        favOrder = mergeFavOrder(local: favOrder, remote: remote.favOrder)
-        subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
-        invalidateDerived()
+        subs = CloudSync.merge(localSubs: subs, remote: remote)
         refreshLogoCache()
         save()
     }
 
-    /// 合并收藏顺序：保留本地已有顺序，远程多出的收藏追加到末尾，剔除已取消收藏的项。
-    private func mergeFavOrder(local: [String], remote: [String]) -> [String] {
-        var order = local.filter { favs.contains($0) }
-        var seen = Set(order)
-        for id in remote where favs.contains(id) && !seen.contains(id) {
-            order.append(id); seen.insert(id)
-        }
-        return order
-    }
-
-    /// 防抖推送本地收藏与订阅源到 iCloud Drive。
+    /// 防抖推送本地订阅源到 iCloud Drive。
     private func scheduleCloudPush() {
         pushTask?.cancel()
         pushTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
-            self.cloud.push(subs: self.subs, favs: self.favs, favOrder: self.favOrder)
+            self.cloud.push(subs: self.subs)
             self.remoteMtime = self.cloud.remoteModificationDate()
         }
     }
@@ -238,12 +216,9 @@ final class RadioStore: ObservableObject {
     /// 手动立即双向同步。
     func syncNow() {
         cloud.state = .syncing
-        cloud.push(subs: subs, favs: favs, favOrder: favOrder)
+        cloud.push(subs: subs)
         if let remote = cloud.pull() {
-            favs.formUnion(remote.favs)
-            favOrder = mergeFavOrder(local: favOrder, remote: remote.favOrder)
-            subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
-            invalidateDerived()
+            subs = CloudSync.merge(localSubs: subs, remote: remote)
             refreshLogoCache()
             save()
         }
@@ -292,7 +267,6 @@ final class RadioStore: ObservableObject {
             stations.removeAll { $0.subId == sub.id }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
-            invalidateDerived()
             rebuildSearchKeys()
             bumpStationsVersion()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
@@ -375,7 +349,6 @@ final class RadioStore: ObservableObject {
             stations.removeAll { $0.subId == subId }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
-            invalidateDerived()
             rebuildSearchKeys()
             bumpStationsVersion()
             if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
@@ -409,7 +382,6 @@ final class RadioStore: ObservableObject {
         subs.removeAll { $0.id == sub.id }
         stations.removeAll { $0.subId == sub.id }
         invalidateProgramCache()
-        invalidateDerived()
         rebuildSearchKeys()
         bumpStationsVersion()
         save()
@@ -430,40 +402,13 @@ final class RadioStore: ObservableObject {
         invalidateProgramCache()
     }
 
-    // MARK: 收藏
-
-    func toggleFav(_ station: RadioStation) {
-        if favs.contains(station.id) {
-            favs.remove(station.id)
-            favOrder.removeAll { $0 == station.id }
-        } else {
-            favs.insert(station.id)
-            if !favOrder.contains(station.id) { favOrder.append(station.id) }
-        }
-        invalidateDerived()
-        save()
-    }
-
-    /// 手动拖拽调整收藏顺序。
-    func moveFav(from source: IndexSet, to destination: Int) {
-        favOrder.move(fromOffsets: source, toOffset: destination)
-        invalidateDerived()
-        save()
-    }
-
     // MARK: 查询
 
     func filteredStations() -> [RadioStation] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         return stations.filter { s in
             if activeFilter != "all" {
-                if activeFilter == "fav" {
-                    guard favs.contains(s.id) else { return false }
-                } else if activeFilter.hasPrefix("group:") {
-                    guard s.group == String(activeFilter.dropFirst(6)) else { return false }
-                } else {
-                    guard s.subId == activeFilter else { return false }
-                }
+                guard s.subId == activeFilter else { return false }
             }
             guard q.isEmpty else {
                 return searchKeys[s.id]?.contains(q) ?? false
@@ -478,26 +423,6 @@ final class RadioStore: ObservableObject {
         return stations.filter {
             searchKeys[$0.id]?.contains(q) ?? false
         }
-    }
-
-    var favStations: [RadioStation] {
-        if let favCache { return favCache }
-        let v = stations.filter { favs.contains($0.id) }
-        self.favCache = v
-        return v
-    }
-
-    /// 收藏电台：按 favOrder 手动顺序返回，未进入顺序的新收藏排到末尾。
-    var orderedFavStations: [RadioStation] {
-        if let orderedFavCache { return orderedFavCache }
-        let fav = favStations
-        let byId = Dictionary(uniqueKeysWithValues: fav.map { ($0.id, $0) })
-        let orderSet = Set(favOrder)
-        let ordered = favOrder.compactMap { byId[$0] }
-        let tail = fav.filter { !orderSet.contains($0.id) }
-        let v = ordered + tail
-        self.orderedFavCache = v
-        return v
     }
 
     func grouped(_ list: [RadioStation]) -> [(name: String, items: [RadioStation])] {
@@ -587,12 +512,6 @@ final class RadioStore: ObservableObject {
 
     /// stations / epg 整体变化后清空节目单解析缓存。
     private func invalidateProgramCache() { programCache.removeAll(); discoverVersion += 1 }
-
-    /// favs / favOrder / stations 变化后清空派生列表缓存。
-    private func invalidateDerived() {
-        favCache = nil
-        orderedFavCache = nil
-    }
 
     /// stations 增删/替换后递增列表版本号，并清空订阅源台数统计缓存。
     private func bumpStationsVersion() {

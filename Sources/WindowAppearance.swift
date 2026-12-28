@@ -28,11 +28,14 @@ enum WindowAppearance {
 
 /// 设置页：侧栏透明度、订阅源导入/添加
 struct SettingsView: View {
+    @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var sleep: SleepTimer
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.5
     @State private var showAdd = false
     @State private var showImport = false
     @State private var customMinutes = "30"
+    @State private var editTarget: Subscription?
+    @State private var deleteTarget: Subscription?
 
     private var opacityPercent: String {
         "\(Int((sidebarOpacity * 100).rounded()))%"
@@ -110,14 +113,22 @@ struct SettingsView: View {
                 Text("睡眠定时")
             }
             Section {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("从链接添加电台列表，或导入本机的电台列表文件。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                if store.subs.isEmpty {
+                    Text("还没有订阅源，通过链接添加或导入本地列表。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(store.subs) { sub in
+                        SubscriptionRowView(
+                            sub: sub,
+                            onRefresh: { Task { await store.refreshSub(sub) } },
+                            onRename: { editTarget = sub },
+                            onDelete: { deleteTarget = sub })
                     }
-                    Spacer(minLength: 12)
+                }
+                HStack(spacing: 12) {
+                    Spacer()
                     Button {
                         showAdd = true
                     } label: {
@@ -132,13 +143,25 @@ struct SettingsView: View {
                     .buttonStyle(.borderless)
                 }
             } header: {
-                Text("订阅源")
+                Text("订阅源 · \(store.subs.count)")
             }
         }
         .formStyle(.grouped)
         .frame(width: 560)
         .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
         .sheet(isPresented: $showImport) { ImportLocalSheet() }
+        .sheet(item: $editTarget) { sub in
+            SubscriptionSettingsSheet(sub: sub)
+        }
+        .alert("删除订阅", item: $deleteTarget) { target in
+            Button("删除", role: .destructive) {
+                store.removeSub(target)
+                deleteTarget = nil
+            }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: { target in
+            Text("删除订阅「\(target.name)」及其电台？")
+        }
     }
 }
 
@@ -157,7 +180,6 @@ final class SettingsWindowController: NSObject {
         let host = NSHostingController(rootView: SettingsView()
             .environmentObject(RadioStore.shared)
             .environmentObject(PlayerManager.shared)
-            .environmentObject(NoiseEngine.shared)
             .environmentObject(SleepTimer.shared))
         let w = NSWindow(contentViewController: host)
         w.title = "设置"

@@ -90,7 +90,7 @@ struct WidgetData {
         var full: RadioSnapshot?
         if let w = widget {
             let have = Set(w.stations.map { $0.id })
-            let needIds = ([playback?.currentId] + (playback?.recentIds ?? []) + w.favs)
+            let needIds = ([playback?.currentId] + (playback?.recentIds ?? []))
                 .compactMap { $0 }
             let missing = needIds.contains { !have.contains($0) }
             if missing, let d = read("radio.json") {
@@ -129,13 +129,6 @@ struct WidgetData {
 
     var isPlaying: Bool { playback?.isPlaying ?? false }
 
-    /// 白噪音是否在播；标题为空串或缺失视为未播。
-    var noiseActive: Bool { playback?.noiseActive == true && !(playback?.noiseTitle ?? "").isEmpty }
-    var noiseTitle: String? {
-        guard let t = playback?.noiseTitle, !t.isEmpty else { return nil }
-        return t
-    }
-
     /// 睡眠定时是否仍在进行（截止时间晚于当前）。
     var timerActive: Bool {
         guard let d = playback?.timerDeadline else { return false }
@@ -148,11 +141,6 @@ struct WidgetData {
         let sec = max(0, Int(d - Date().timeIntervalSince1970))
         let m = sec / 60, s = sec % 60
         return String(format: "%d:%02d", m, s)
-    }
-
-    var favStations: [RadioStation] {
-        let favs = snapshot?.favs ?? full?.favs ?? []
-        return favs.compactMap { mergedById[$0] }
     }
 
     /// 最近收听的其他电台（按收听时间倒序，排除当前正在播放的），供 Widget 底部小台标。

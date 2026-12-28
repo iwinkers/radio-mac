@@ -1,7 +1,7 @@
 import Foundation
 import AppKit
 
-/// 睡眠定时器：倒计时结束后同时停止电台与白噪音，助眠场景使用。
+/// 睡眠定时器：倒计时结束后停止电台，助眠场景使用。
 /// 短期会话行为，不做持久化；App 退出时定时器随进程销毁。
 @MainActor
 final class SleepTimer: ObservableObject {
@@ -70,10 +70,9 @@ final class SleepTimer: ObservableObject {
         timer = nil
     }
 
-    /// 到点同时停掉电台与噪音。
+    /// 到点停掉电台。
     private func stopAll() {
         PlayerManager.shared.stop()
-        NoiseEngine.shared.stop()
     }
 
     /// 剩余时间 mm:ss

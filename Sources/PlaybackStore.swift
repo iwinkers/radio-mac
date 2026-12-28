@@ -11,9 +11,6 @@ struct PlaybackState: Codable, Sendable {
     var recentIds: [String]?
     /// 当前电台台标主色（#RRGGBB），由主 App 计算后写入，供 Widget 按钮配色。
     var accentHex: String?
-    /// 白噪音在播状态；旧快照缺失按未播处理。
-    var noiseActive: Bool?
-    var noiseTitle: String?
     /// 睡眠定时截止时间戳（epoch 秒）；缺失表示未开启。
     var timerDeadline: Double?
 }
@@ -58,7 +55,6 @@ enum PlaybackStore {
         // 显示暂停按钮，而主 App 内存已无播放会话、toggle 被静默 return，图标点了不变。
         let state = PlaybackState(currentId: currentId, isPlaying: false,
                                   recentIds: existing.recentIds, accentHex: existing.accentHex,
-                                  noiseActive: existing.noiseActive, noiseTitle: existing.noiseTitle,
                                   timerDeadline: existing.timerDeadline)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }
@@ -91,16 +87,13 @@ enum PlaybackStore {
     }
 
     static func save(currentId: String?, isPlaying: Bool, recentIds: [String]? = nil,
-                     accentHex: String? = nil, noiseActive: Bool? = nil, noiseTitle: String? = nil) {
+                     accentHex: String? = nil) {
         // 未显式传 recentIds 时保留已有历史，避免暂停/停止时清空收听记录。
         let existing = load()
         let state = PlaybackState(
             currentId: currentId, isPlaying: isPlaying,
             recentIds: recentIds ?? existing.recentIds,
             accentHex: accentHex ?? existing.accentHex,
-            noiseActive: noiseActive ?? existing.noiseActive,
-            // 显式停止噪音时清空标题；未传噪音状态时保留旧标题。
-            noiseTitle: noiseActive == false ? nil : (noiseTitle ?? existing.noiseTitle),
             timerDeadline: existing.timerDeadline)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }
@@ -119,7 +112,6 @@ enum PlaybackStore {
         let state = PlaybackState(
             currentId: existing.currentId, isPlaying: existing.isPlaying,
             recentIds: existing.recentIds, accentHex: existing.accentHex,
-            noiseActive: existing.noiseActive, noiseTitle: existing.noiseTitle,
             timerDeadline: deadline)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }

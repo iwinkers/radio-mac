@@ -5,17 +5,13 @@ import UniformTypeIdentifiers
 // MARK: - 侧边栏导航
 
 enum SidebarTab: String, CaseIterable, Identifiable {
-    case discover, radio, fav, noise, library, search
+    case discover, radio
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .discover: "发现"
         case .radio: "广播"
-        case .fav: "收藏"
-        case .noise: "白噪音"
-        case .library: "订阅源"
-        case .search: "资料库"
         }
     }
 
@@ -23,10 +19,6 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         switch self {
         case .discover: "globe"
         case .radio: "dot.radiowaves.left.and.right"
-        case .fav: "star.fill"
-        case .noise: "waveform"
-        case .library: "list.star"
-        case .search: "magnifyingglass"
         }
     }
 }
@@ -51,10 +43,6 @@ struct RootView: View {
         switch currentTab {
         case .discover: return store.stations
         case .radio: return store.filteredStations()
-        case .fav: return store.favStations
-        case .noise: return []
-        case .library: return []
-        case .search: return []
         }
     }
 
@@ -102,12 +90,8 @@ struct RootView: View {
                 }
         } else {
             switch currentTab {
-            case .discover: DiscoverTabView(selection: $selected)
+            case .discover: DiscoverTabView()
             case .radio: RadioTabView()
-            case .fav: FavTabView()
-            case .noise: NoiseTabView()
-            case .library: LibraryTabView()
-            case .search: SearchTabView()
             }
         }
     }
@@ -116,7 +100,6 @@ struct RootView: View {
 // MARK: - 侧边栏
 
 struct SidebarView: View {
-    @EnvironmentObject private var store: RadioStore
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.colorScheme) private var colorScheme
     @Binding var selection: SidebarTab?
@@ -176,10 +159,7 @@ struct SidebarView: View {
     }
 
     private func count(for tab: SidebarTab) -> Int {
-        switch tab {
-        case .discover, .radio, .noise, .library, .search: return 0
-        case .fav: return store.favs.count
-        }
+        0
     }
 
     private var searchField: some View {
@@ -451,7 +431,6 @@ struct StationListView: View {
 
 // 一组电台行（不含滚动容器，便于在 DisclosureGroup 内复用）
 struct StationRows: View {
-    @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
     let items: [RadioStation]
 
@@ -460,9 +439,7 @@ struct StationRows: View {
             StationRow(
                 station: station,
                 playing: player.current?.id == station.id,
-                fav: store.favs.contains(station.id),
-                onTap: { player.play(station) },
-                onFav: { store.toggleFav(station) })
+                onTap: { player.play(station) })
             if station.id != items.last?.id {
                 Divider().padding(.leading, 70)
             }
@@ -474,7 +451,6 @@ struct StationRows: View {
 
 struct DiscoverTabView: View {
     @EnvironmentObject private var store: RadioStore
-    @Binding var selection: SidebarTab?
 
     var body: some View {
         let sections = store.discoverSections()
@@ -541,227 +517,6 @@ struct DiscoverTabView: View {
                 .padding(.horizontal, 2)
             }
             .frame(height: 188)
-        }
-    }
-}
-
-// MARK: - 资料库页（原搜索页，复刻 COOL Radio 版式）
-
-enum SearchSegment: String, CaseIterable, Identifiable {
-    case type, scene, region
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .type: "类型"
-        case .scene: "场景"
-        case .region: "地区"
-        }
-    }
-}
-
-struct SearchCategory: Identifiable {
-    let key: String
-    let title: String
-    let stations: [RadioStation]
-    var id: String { key }
-}
-
-struct SearchTabView: View {
-    @EnvironmentObject private var store: RadioStore
-    @State private var segment: SearchSegment = .type
-    @State private var selected: SearchCategory?
-    /// 分类分桶缓存：仅在切换分段或电台列表版本变化时重算，避免每次界面刷新全量遍历分桶。
-    @State private var cachedCategories: [SearchCategory] = []
-    @State private var cachedSegment: SearchSegment?
-    @State private var cachedVersion: Int = -1
-
-    private var categories: [SearchCategory] {
-        if cachedSegment == segment, cachedVersion == store.stationsVersion {
-            return cachedCategories
-        }
-        let result = buildCategories()
-        cachedCategories = result
-        cachedSegment = segment
-        cachedVersion = store.stationsVersion
-        return result
-    }
-
-    private func buildCategories() -> [SearchCategory] {
-        var order: [String] = []
-        var map: [String: [RadioStation]] = [:]
-        for s in store.stations {
-            let raw: String
-            switch segment {
-            case .type:
-                raw = s.codec.trimmingCharacters(in: .whitespaces).isEmpty ? "其它" : s.codec.uppercased()
-            case .scene:
-                raw = s.group.isEmpty ? "其它" : s.group
-            case .region:
-                raw = s.tags.isEmpty ? "其它" : s.tags
-            }
-            if map[raw] == nil { order.append(raw) }
-            map[raw, default: []].append(s)
-        }
-        return order.map { SearchCategory(key: "\(segment.rawValue):\($0)", title: $0, stations: map[$0] ?? []) }
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                segmentedBar
-                grid
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 0)
-            .padding(.bottom, 108)
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 20, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("")
-    }
-
-    private var header: some View {
-        Text("资料库")
-            .font(.system(size: 26, weight: .bold))
-    }
-
-    private var segmentedBar: some View {
-        Picker("分类", selection: $segment) {
-            ForEach(SearchSegment.allCases) { seg in
-                Text(seg.title).tag(seg)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .font(.system(size: 15, weight: .medium))
-        .frame(height: 38)
-        .frame(width: 340)
-        .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    private var grid: some View {
-        let columns = [GridItem(.flexible(), spacing: 16),
-                       GridItem(.flexible(), spacing: 16),
-                       GridItem(.flexible(), spacing: 16),
-                       GridItem(.flexible(), spacing: 16),
-                       GridItem(.flexible(), spacing: 16),
-                       GridItem(.flexible(), spacing: 16)]
-        return LazyVGrid(columns: columns, spacing: 16) {
-            ForEach(categories) { cat in
-                SearchCategoryCard(category: cat) {
-                    selected = cat
-                }
-            }
-        }
-        .overlay {
-            if categories.isEmpty {
-                ContentUnavailableView {
-                    Label("没有匹配的分类", systemImage: "magnifyingglass")
-                } description: {
-                    Text("换个关键词再试试。")
-                }
-            }
-        }
-        // 点进分类后在本页替换为列表
-        .sheet(item: $selected) { cat in
-            SearchCategoryDetail(category: cat)
-        }
-    }
-}
-
-private struct SearchCategoryCard: View {
-    let category: SearchCategory
-    let onTap: () -> Void
-
-    private static let palette: [Color] = [
-        Color(red: 0.86, green: 0.43, blue: 0.45),
-        Color(red: 0.87, green: 0.62, blue: 0.27),
-        Color(red: 0.62, green: 0.52, blue: 0.78),
-        Color(red: 0.45, green: 0.60, blue: 0.85),
-        Color(red: 0.55, green: 0.74, blue: 0.50),
-        Color(red: 0.85, green: 0.55, blue: 0.62),
-        Color(red: 0.55, green: 0.74, blue: 0.80),
-        Color(red: 0.76, green: 0.68, blue: 0.45),
-        Color(red: 0.72, green: 0.55, blue: 0.72),
-        Color(red: 0.56, green: 0.70, blue: 0.86),
-    ]
-
-    private var fill: Color {
-        let sum = category.key.unicodeScalars.reduce(0) { $0 + Int($1.value) }
-        return Self.palette[abs(sum) % Self.palette.count]
-    }
-
-    private var coverLogo: String? {
-        category.stations.first { !$0.logo.isEmpty }?.logo
-    }
-
-    var body: some View {
-        Button(action: onTap) {
-            ZStack(alignment: .bottomTrailing) {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(fill)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(category.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text("\(category.stations.count) 个台")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.82))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(13)
-                if let coverLogo {
-                    LogoView(url: coverLogo, size: 52, showsBackground: true)
-                        .rotationEffect(.degrees(-14))
-                        .offset(x: 10, y: 12)
-                        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
-                }
-            }
-            .aspectRatio(1.55, contentMode: .fit)
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-    }
-}
-
-private struct SearchCategoryDetail: View {
-    @Environment(\.dismiss) private var dismiss
-    let category: SearchCategory
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .focusable(false)
-                    Text(category.title)
-                        .font(.system(size: 18, weight: .bold))
-                    Spacer()
-                    Text("\(category.stations.count) 个台")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        StationRows(items: category.stations)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 108)
-                }
-                .scrollContentBackground(.hidden)
-            }
-            .navigationTitle("")
         }
     }
 }
@@ -843,11 +598,7 @@ struct StationCard: View {
 struct StationGridCard: View {
     let station: RadioStation
     let playing: Bool
-    let fav: Bool
     let onTap: () -> Void
-    let onFav: () -> Void
-
-    @EnvironmentObject private var store: RadioStore
 
     private var subtitle: String {
         let region = station.tags.trimmingCharacters(in: .whitespaces)
@@ -876,13 +627,6 @@ struct StationGridCard: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
-        .contextMenu {
-            Button {
-                onFav()
-            } label: {
-                Label(fav ? "取消收藏" : "加入收藏", systemImage: fav ? "star.slash" : "star")
-            }
-        }
     }
 }
 
@@ -909,9 +653,7 @@ struct StationGridView: View {
                                 StationGridCard(
                                     station: s,
                                     playing: player.current?.id == s.id,
-                                    fav: store.favs.contains(s.id),
-                                    onTap: { player.play(s) },
-                                    onFav: { store.toggleFav(s) })
+                                    onTap: { player.play(s) })
                                     .frame(width: 128)
                             }
                         }
@@ -1007,317 +749,6 @@ struct RadioTabView: View {
     }
 }
 
-// MARK: - 收藏页
-
-struct FavTabView: View {
-    @EnvironmentObject private var store: RadioStore
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if store.favStations.isEmpty {
-                emptyState
-            } else {
-                sortChips
-                FavList(stations: store.orderedFavStations)
-            }
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .navigationTitle("")
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "star.fill")
-                .font(.system(size: 44)).foregroundStyle(.secondary)
-            Text("还没有收藏电台").font(.title3).fontWeight(.semibold)
-            Text("在广播列表里把喜欢的电台收藏到这里。")
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(60)
-    }
-
-    private var sortChips: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 6) {
-                Text("手动排序").font(.system(size: 15, weight: .semibold))
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .padding(.horizontal, 18).padding(.vertical, 11)
-            .foregroundStyle(.white)
-            .background { Capsule().fill(Color.accentColor) }
-            .modifier(ChipGlass(on: true))
-        }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 20)
-        .padding(.bottom, 12)
-    }
-}
-
-/// 收藏页可重排行列表；仅悬停在左侧手柄处启用拖拽，避免与行内播放/收藏按钮手势冲突。
-struct FavList: View {
-    @EnvironmentObject private var store: RadioStore
-    @EnvironmentObject private var player: PlayerManager
-    let stations: [RadioStation]
-
-    var body: some View {
-        List {
-            ForEach(stations) { station in
-                FavRow(station: station,
-                       playing: player.current?.id == station.id,
-                       onTap: { player.play(station) },
-                       onFav: { store.toggleFav(station) })
-            }
-            .onMove(perform: store.moveFav)
-        }
-        .listStyle(.plain)
-        .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 20, for: .scrollContent)
-        .contentMargins(.bottom, 108, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-    }
-}
-
-private struct FavRow: View {
-    @EnvironmentObject private var store: RadioStore
-    let station: RadioStation
-    let playing: Bool
-    let onTap: () -> Void
-    let onFav: () -> Void
-    @State private var handleHover = false
-
-    private var subtitle: String {
-        let br = station.bitrate.trimmingCharacters(in: .whitespaces)
-        let bitratePart = (br.isEmpty || br == "0") ? "" : br + " kbps"
-        return [station.codec, bitratePart, station.tags]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private var epgLine: String {
-        let (cur, next) = store.currentNext(for: station)
-        if let cur {
-            var t = "正在播放：\(cur.title)"
-            if let next { t += "　接着：\(next.title)" }
-            return t
-        }
-        return ""
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .onHover { handleHover = $0 }
-            LogoView(url: station.logo, size: 46)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(station.name)
-                    .font(.headline).lineLimit(1)
-                    .foregroundStyle(playing ? Color.accentColor : .primary)
-                if !subtitle.isEmpty {
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
-                if !epgLine.isEmpty {
-                    Text(epgLine).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
-                }
-            }
-            Spacer()
-            Button(action: onFav) {
-                Image(systemName: "star.fill").foregroundStyle(.orange)
-            }
-            .buttonStyle(.plain)
-            .focusable(false)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-        .moveDisabled(!handleHover)
-    }
-}
-
-// MARK: - 白噪音页
-
-struct NoiseTabView: View {
-    @EnvironmentObject private var noise: NoiseEngine
-    @EnvironmentObject private var player: PlayerManager
-    @EnvironmentObject private var sleep: SleepTimer
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                Text("本地合成，无需联网，可持续循环播放。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 20)
-                if noise.active != nil {
-                    HStack(spacing: 10) {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.secondary)
-                        Slider(value: $noise.volume, in: 0...1)
-                        Text("\(Int(noise.volume * 100))%")
-                            .font(.system(size: 12.5))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(width: 40, alignment: .trailing)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .modifier(GlassCapsule())
-                    .padding(.horizontal, 16)
-                }
-                HStack(spacing: 10) {
-                    Image(systemName: "clock.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                    if sleep.isActive {
-                        Text("剩余 \(sleep.remainingText)")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            sleep.cancel()
-                        } label: {
-                            Image(systemName: "xmark.circle")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .focusable(false)
-                    } else {
-                        Text("睡眠定时")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        HStack(spacing: 8) {
-                            ForEach(SleepTimer.presets, id: \.self) { min in
-                                Button {
-                                    sleep.start(minutes: min)
-                                } label: {
-                                    Text("\(min)′")
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .modifier(GlassCapsule())
-                .padding(.horizontal, 16)
-                ForEach(NoiseType.allCases) { type in
-                    NoiseRow(type: type,
-                             playing: noise.active == type,
-                             onTap: { start(type) })
-                }
-            }
-            .padding(.bottom, 108)
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .navigationTitle("")
-        .scrollContentBackground(.hidden)
-    }
-
-    private func start(_ type: NoiseType) {
-        player.stop()
-        noise.play(type)
-    }
-}
-
-private struct NoiseRow: View {
-    let type: NoiseType
-    let playing: Bool
-    let onTap: () -> Void
-
-    var body: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.12))
-                    .frame(width: 46, height: 46)
-                Image(systemName: type.systemImage)
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(type.title)
-                    .font(.headline).lineLimit(1)
-                    .foregroundStyle(playing ? Color.accentColor : .primary)
-                Text(type.desc)
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-            }
-            Spacer()
-            Button { onTap() } label: {
-                Image(systemName: playing ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 26))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .focusable(false)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-    }
-}
-
-// MARK: - 订阅源页（原资料库）
-
-struct LibraryTabView: View {
-    @EnvironmentObject private var store: RadioStore
-    @State private var editTarget: Subscription?
-    @State private var deleteTarget: Subscription?
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                subscriptionSection
-            }
-            .padding(.top, 0)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 108)
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 20, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("")
-        .sheet(item: $editTarget) { sub in
-            SubscriptionSettingsSheet(sub: sub)
-        }
-        .alert("删除订阅", item: $deleteTarget) { target in
-            Button("删除", role: .destructive) {
-                store.removeSub(target)
-                deleteTarget = nil
-            }
-            Button("取消", role: .cancel) { deleteTarget = nil }
-        } message: { target in
-            Text("删除订阅「\(target.name)」及其电台？")
-        }
-    }
-
-    private var subscriptionSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text("订阅源 · \(store.subs.count)")
-                    .font(.subheadline).fontWeight(.semibold)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 4)
-            VStack(spacing: 12) {
-                ForEach(store.subs) { sub in
-                    SubscriptionRowView(
-                        sub: sub,
-                        onRefresh: { Task { await store.refreshSub(sub) } },
-                        onRename: { editTarget = sub },
-                        onDelete: { deleteTarget = sub })
-                }
-            }
-        }
-    }
-}
-
 // MARK: - 播放器底栏
 
 struct PlayerBar: View {
@@ -1351,14 +782,6 @@ struct PlayerBar: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            Button {
-                if let s = player.current { store.toggleFav(s) }
-            } label: {
-                Image(systemName: store.favs.contains(player.current?.id ?? "") ? "star.fill" : "star")
-                    .foregroundStyle(store.favs.contains(player.current?.id ?? "") ? .orange : .secondary)
-            }
-            .buttonStyle(.plain)
-            .focusable(false)
             HStack(spacing: 6) {
                 Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
                 Slider(value: $player.volume, in: 0...1).frame(width: 90)
@@ -1441,9 +864,7 @@ struct SubscriptionRowView: View {
 struct StationRow: View {
     let station: RadioStation
     let playing: Bool
-    let fav: Bool
     let onTap: () -> Void
-    let onFav: () -> Void
 
     @EnvironmentObject private var store: RadioStore
 
@@ -1480,12 +901,6 @@ struct StationRow: View {
                     }
                 }
                 Spacer()
-                Button(action: onFav) {
-                    Image(systemName: fav ? "star.fill" : "star")
-                        .foregroundStyle(fav ? .orange : .secondary)
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             .contentShape(Rectangle())

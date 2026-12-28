@@ -1,11 +1,9 @@
 import Foundation
 
-// MARK: - 同步快照（仅收藏与订阅源；电台列表 / 节目单为可重新拉取的缓存，不纳入同步）
+// MARK: - 同步快照（仅订阅源；电台列表 / 节目单为可重新拉取的缓存，不纳入同步）
 
 struct SyncSnapshot: Codable {
     var subs: [Subscription]
-    var favs: [String]
-    var favOrder: [String]?
     var savedAt: Date
 }
 
@@ -47,13 +45,13 @@ final class CloudSync: ObservableObject {
 
     // MARK: 推送
 
-    /// 把本地收藏与订阅源写入 iCloud Drive。
-    func push(subs: [Subscription], favs: Set<String>, favOrder: [String]) {
+    /// 把本地订阅源写入 iCloud Drive。
+    func push(subs: [Subscription]) {
         guard let dir = syncDir, let file = syncFile else { state = .unavailable; return }
         guard isAvailable else { state = .unavailable; return }
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            let snap = SyncSnapshot(subs: subs, favs: Array(favs), favOrder: favOrder, savedAt: Date())
+            let snap = SyncSnapshot(subs: subs, savedAt: Date())
             let data = try JSONEncoder().encode(snap)
             try data.write(to: file, options: .atomic)
             lastSync = Date()
@@ -66,12 +64,12 @@ final class CloudSync: ObservableObject {
     // MARK: 拉取
 
     /// 读取云端快照；不存在或损坏时返回 nil。
-    func pull() -> (subs: [Subscription], favs: Set<String>, favOrder: [String])? {
+    func pull() -> [Subscription]? {
         guard let file = syncFile,
               fm.fileExists(atPath: file.path),
               let data = try? Data(contentsOf: file),
               let snap = try? JSONDecoder().decode(SyncSnapshot.self, from: data) else { return nil }
-        return (snap.subs, Set(snap.favs), snap.favOrder ?? [])
+        return snap.subs
     }
 
     /// 云端文件最近修改时间（用于判断其他设备是否更新过）。

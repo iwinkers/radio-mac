@@ -25,7 +25,6 @@ final class PlayerManager: ObservableObject {
 
     func play(_ station: RadioStation) {
         stop()
-        NoiseEngine.shared.stop()
         guard let url = URL(string: station.url) else {
             error = "电台链接无效"
             return

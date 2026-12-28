@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.14.6"
+    private let appVersion = "1.15.0"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -80,7 +80,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         saveMainWindowFrame()
         RadioStore.shared.persistNowSync()
-        NoiseEngine.shared.stop()
         SleepTimer.shared.cancel()
     }
 
@@ -98,7 +97,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let root = RootView()
             .environmentObject(store)
             .environmentObject(player)
-            .environmentObject(NoiseEngine.shared)
             .environmentObject(SleepTimer.shared)
             .frame(minWidth: 720, minHeight: 520)
         let host = NSHostingController(rootView: root)
@@ -201,8 +199,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Widget 右上角暂停/继续当前电台（无播放内容时安全忽略）。
             PlayerManager.shared.syncWithActualState()
             PlayerManager.shared.toggle()
-        case "noiseStop":
-            NoiseEngine.shared.stop()
         case "play":
             guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
                   let id = components.queryItems?.first(where: { $0.name == "id" })?.value,
