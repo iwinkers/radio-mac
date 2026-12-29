@@ -26,180 +26,95 @@ enum WindowAppearance {
     }
 }
 
-// MARK: - 左键菜单栏设置面板
+// MARK: - 左键菜单栏播放面板
 
-/// 状态栏左键弹出的设置面板：外观、通用（刷新 / iCloud）、睡眠定时、订阅源管理。
+/// 状态栏左键弹出的轻量播放条：台标 / 播放暂停 / 停止 / 音量滑杆。
+/// 订阅源、刷新 / iCloud / 睡眠定时 / 侧边栏不透明度等全部收归右键原生菜单。
 struct MenuBarSettingsView: View {
     @EnvironmentObject private var store: RadioStore
-    @EnvironmentObject private var sleep: SleepTimer
-    @ObservedObject private var cloudSync = CloudSync.shared
+    @EnvironmentObject private var player: PlayerManager
 
-    @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.0
+    private let panelWidth: CGFloat = 220
+    private let horizontalPadding: CGFloat = 20
+    /// 封面 / 文本 / 按钮行 / 音量行统一的内容宽度。
+    private var contentWidth: CGFloat { panelWidth - horizontalPadding * 2 }
 
-    private var opacityPercent: String {
-        "\(Int((sidebarOpacity * 100).rounded()))%"
-    }
-
-    private var syncStatusText: String {
-        switch cloudSync.state {
-        case .unavailable: return "iCloud 不可用"
-        case .idle: return "iCloud 同步就绪"
-        case .syncing: return "正在同步…"
-        case .synced: return "已同步到 iCloud"
-        case .error(let msg): return "同步失败：\(msg)"
-        }
+    /// 当前节目名称；无节目单（或标题为空）时返回 nil，对应行不渲染。
+    private var currentProgramName: String? {
+        guard let station = player.current else { return nil }
+        let title = store.currentNext(for: station).cur?.title
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return title.isEmpty ? nil : title
     }
 
     var body: some View {
-        Form {
-            // 外观
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("侧边栏透明度")
-                        Spacer()
-                        Text(opacityPercent)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, alignment: .trailing)
-                    }
-                    Slider(value: $sidebarOpacity, in: 0...1)
-                        .tint(.accentColor)
-                    Text("调整侧栏背景的实底程度，越靠右越不透出桌面。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
+        VStack(alignment: .center, spacing: 10) {
+            // 封面宽度与下方各行一致。
+            LogoView(url: player.current?.logo ?? "", size: contentWidth)
+                .frame(width: contentWidth)
+
+            Text(player.current?.name ?? "未在播放")
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .frame(width: contentWidth, alignment: .center)
+
+            if let program = currentProgramName {
+                Text(program)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+                    .frame(width: contentWidth, alignment: .center)
             }
 
-            // 通用
-            Section {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("刷新订阅")
-                        Text("重新拉取电台列表与节目单。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Button {
-                        Task { await store.refreshAll() }
-                    } label: {
-                        Label("刷新", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(store.isBusy)
+            // 播放/暂停、停止、打开主窗口：三列等宽，图标字号与点击框统一。
+            HStack(spacing: 0) {
+                controlButton(symbol: player.isPlaying ? "pause.fill" : "play.fill",
+                               help: player.isPlaying ? "暂停" : "播放",
+                               enabled: player.current != nil) {
+                    player.toggle()
                 }
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("iCloud 同步")
-                        Text(syncStatusText)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Button {
-                        store.syncNow()
-                    } label: {
-                        Label("同步", systemImage: "cloud")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(cloudSync.state == .syncing)
+                controlButton(symbol: "stop.fill", help: "停止",
+                               enabled: player.current != nil) {
+                    player.stop()
                 }
-            } header: {
-                Text("通用")
+                controlButton(symbol: "macwindow", help: "打开主窗口", enabled: true) {
+                    openMainWindow()
+                }
             }
+            .frame(width: contentWidth)
 
-            // 睡眠定时
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    if sleep.isActive {
-                        HStack(spacing: 8) {
-                            Label(sleep.remainingText, systemImage: "clock.fill")
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button {
-                                sleep.cancel()
-                            } label: {
-                                Label("取消定时", systemImage: "xmark.circle")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
-                              spacing: 8) {
-                        ForEach(SleepTimer.presets, id: \.self) { min in
-                            Button {
-                                sleep.start(minutes: min)
-                            } label: {
-                                Text("\(min)分钟")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 28)
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            } header: {
-                Text("睡眠定时")
-            }
-
-            // 订阅源
-            Section {
-                if store.subs.isEmpty {
-                    Text("还没有订阅源，通过链接添加或导入本地列表。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    ForEach(store.subs) { sub in
-                        SubscriptionRowView(
-                            sub: sub,
-                            onRename: { SubscriptionFormPresenter.shared.edit(sub) },
-                            onDelete: { confirmDelete(sub) })
-                    }
-                }
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button {
-                        SubscriptionFormPresenter.shared.add()
-                    } label: {
-                        Label("添加订阅源", systemImage: "plus")
-                    }
-                    .buttonStyle(.bordered)
-                    Button {
-                        SubscriptionFormPresenter.shared.importLocal()
-                    } label: {
-                        Label("导入本地", systemImage: "folder")
-                    }
-                    .buttonStyle(.bordered)
-                }
-            } header: {
-                Text("订阅源")
-            }
+            Slider(value: $player.volume, in: 0...1)
+                .help("音量")
+                .frame(width: contentWidth)
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, 18)
+        .frame(width: panelWidth)
     }
 
-    /// 删除订阅用系统确认框；popover 为临时面板，避免在其上挂 alert 的生命周期问题。
-    private func confirmDelete(_ sub: Subscription) {
-        let alert = NSAlert()
-        alert.messageText = "删除订阅「\(sub.name)」及其电台？"
-        alert.alertStyle = .warning
-        let delete = alert.addButton(withTitle: "删除")
-        delete.hasDestructiveAction = true
-        alert.addButton(withTitle: "取消")
-        if alert.runModal() == .alertFirstButtonReturn {
-            store.removeSub(sub)
+    private func controlButton(symbol: String, help: String, enabled: Bool,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .frame(maxWidth: .infinity)
+        .frame(height: 34)
+        .contentShape(Rectangle())
+        .disabled(!enabled)
+        .help(help)
+    }
+
+    private func openMainWindow() {
+        StatusBarController.shared?.closePanel()
+        (NSApp.delegate as? AppDelegate)?.showMainWindow()
     }
 }
 

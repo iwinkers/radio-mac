@@ -11,6 +11,8 @@ final class SleepTimer: ObservableObject {
     static let presets: [Int] = [10, 30, 60, 90, 120]
 
     @Published var remainingSeconds: Int = 0
+    /// 最近一次设定的时长（分钟），供右键菜单勾选当前档位；取消或到点后清空。
+    private(set) var selectedMinutes: Int?
     private var timer: Timer?
     /// 截止时间（绝对时间）；后台/休眠期间 Timer 暂停，回到前台按它校正剩余秒数。
     private var deadline: Date?
@@ -30,6 +32,7 @@ final class SleepTimer: ObservableObject {
     func start(minutes: Int) {
         let clamped = max(1, min(180, minutes))
         stopTimer()
+        selectedMinutes = clamped
         remainingSeconds = clamped * 60
         deadline = Date().addingTimeInterval(Double(clamped * 60))
         if let deadline { PlaybackStore.saveTimer(deadline: deadline.timeIntervalSince1970) }
@@ -44,6 +47,7 @@ final class SleepTimer: ObservableObject {
         if remainingSeconds <= 0 {
             stopTimer()
             remainingSeconds = 0
+            selectedMinutes = nil
             self.deadline = nil
             PlaybackStore.saveTimer(deadline: nil)
             stopAll()
@@ -61,6 +65,7 @@ final class SleepTimer: ObservableObject {
     func cancel() {
         stopTimer()
         remainingSeconds = 0
+        selectedMinutes = nil
         deadline = nil
         PlaybackStore.saveTimer(deadline: nil)
     }
