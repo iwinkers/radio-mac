@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 @MainActor
 final class RadioStore: ObservableObject {
@@ -204,17 +205,46 @@ final class RadioStore: ObservableObject {
         }
     }
 
-    /// 轮询云端文件修改时间，其他设备更新后自动拉取合并。
+    /// 云端定时兜底轮询间隔：约一天一次，不区分前台/后台/播放。
+    /// 多设备同步的及时性主要来自「App 回到前台立即检查」、手动同步与本地改动即时推送；
+    /// iCloud 不可用时单独以较短间隔探测登录或目录恢复。App Nap 与睡眠还会再推迟定时器。
+    private static let pollInterval: TimeInterval = 86_400
+    private static let pollIntervalUnavailable: TimeInterval = 600
+
+    /// 启动云端兜底轮询，并在 App 重新回到前台时立即检查一次。
     private func startCloudPolling() {
         remoteMtime = cloud.remoteModificationDate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
                 guard let self else { return }
-                let m = self.cloud.remoteModificationDate()
-                if m != self.remoteMtime {
-                    self.remoteMtime = m
-                    self.mergeFromCloud()
-                }
+                self.checkCloudPoll()
+                self.scheduleNextPoll()
+            }
+        }
+        scheduleNextPoll()
+    }
+
+    /// 读取云端快照修改时间，发现其他设备更新后拉取合并。
+    private func checkCloudPoll() {
+        let m = cloud.remoteModificationDate()
+        if m != remoteMtime {
+            remoteMtime = m
+            mergeFromCloud()
+        }
+    }
+
+    /// 安排下一次单次兜底轮询（非重复 Timer）；iCloud 不可用时缩短间隔以便恢复。
+    private func scheduleNextPoll() {
+        pollTimer?.invalidate()
+        let interval = cloud.isAvailable ? Self.pollInterval : Self.pollIntervalUnavailable
+        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.checkCloudPoll()
+                self.scheduleNextPoll()
             }
         }
     }
@@ -502,18 +532,18 @@ final class RadioStore: ObservableObject {
         Array(stations(by: favorites).prefix(limit))
     }
 
-    /// 收藏拖拽排序：把 draggedId 移到目标台之前/之后；targetId 为 nil 时追加到末尾。
-    func moveFavorite(draggedId: String, to targetId: String?, after: Bool) {
-        guard let from = favorites.firstIndex(of: draggedId) else { return }
-        let id = favorites.remove(at: from)
-        var insertAt: Int
-        if let targetId, let t = favorites.firstIndex(of: targetId) {
-            insertAt = after ? t + 1 : t
-        } else {
-            insertAt = favorites.count
-        }
-        insertAt = min(insertAt, favorites.count)
-        favorites.insert(id, at: insertAt)
+    /// 收藏排序：把指定电台与上一位/下一位交换（管理窗口按钮使用，替代横向卡片拖拽）。
+    func moveFavorite(id: String, up: Bool) {
+        guard let idx = favorites.firstIndex(of: id) else { return }
+        let target = up ? idx - 1 : idx + 1
+        guard favorites.indices.contains(target) else { return }
+        favorites.swapAt(idx, target)
+        save()
+    }
+
+    /// 移除指定收藏（管理窗口使用）；与取消收藏不同，按 id 直接删除，避免索引歧义。
+    func removeFavorite(id: String) {
+        favorites.removeAll { $0 == id }
         save()
     }
 

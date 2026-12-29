@@ -294,7 +294,7 @@ struct BrandHeader: View {
     var body: some View {
         HStack(spacing: 11) {
             Button {
-                SettingsWindowController.shared.show()
+                StatusBarController.shared?.showPanel()
             } label: {
                 BrandIcon(size: 40)
             }
@@ -412,76 +412,66 @@ struct DiscoverTabView: View {
         let sections = store.discoverSections()
         let live = sections.live
         let upcoming = sections.upcoming
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 30) {
-                PageTitle(title: "发现")
-                freshSection
-                if !live.isEmpty { liveSection(live) }
-                if !upcoming.isEmpty { upcomingSection(upcoming) }
+        let fresh = store.latestStations(12)
+        PanelScaffold {
+            PageTitle(title: "发现")
+            if !fresh.isEmpty { freshSection(fresh) }
+            if !live.isEmpty { liveSection(live) }
+            if !upcoming.isEmpty { upcomingSection(upcoming) }
+            if fresh.isEmpty && live.isEmpty && upcoming.isEmpty {
+                PanelEmptyState(
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "还没有可发现的电台",
+                    message: "订阅并更新电台列表后，这里会展示新鲜上线、正在直播和即将播出的节目。"
+                )
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-            .padding(.bottom, 108)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 20, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("")
     }
 
-    private var freshSection: some View {
+    private func freshSection(_ list: [RadioStation]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "新鲜上线", showsChevron: true)
-            HorizontalCarousel {
-                HStack(spacing: 12) {
-                    ForEach(store.latestStations(12)) { station in
-                        StationGridCard(
-                            station: station,
-                            playing: player.current?.id == station.id,
-                            onTap: { player.play(station) })
-                            .frame(width: 128)
-                    }
+            CardCarousel {
+                ForEach(list) { station in
+                    StationGridCard(
+                        station: station,
+                        playing: player.current?.id == station.id,
+                        onTap: { player.play(station) })
+                        .frame(width: 128)
                 }
             }
-            .frame(height: 176)
         }
     }
 
     private func liveSection(_ entries: [StationEPG]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "正在直播", showsChevron: true)
-            HorizontalCarousel {
-                HStack(spacing: 12) {
-                    ForEach(entries) { e in
-                        StationGridCard(
-                            station: e.station,
-                            playing: player.current?.id == e.station.id,
-                            onTap: { player.play(e.station) },
-                            epgTitle: e.cur?.title)
-                            .frame(width: 128)
-                    }
+            CardCarousel {
+                ForEach(entries) { e in
+                    StationGridCard(
+                        station: e.station,
+                        playing: player.current?.id == e.station.id,
+                        onTap: { player.play(e.station) },
+                        epgTitle: e.cur?.title)
+                        .frame(width: 128)
                 }
             }
-            .frame(height: 176)
         }
     }
 
     private func upcomingSection(_ entries: [StationEPG]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "即将播出", showsChevron: true)
-            HorizontalCarousel {
-                HStack(spacing: 12) {
-                    ForEach(entries) { e in
-                        StationGridCard(
-                            station: e.station,
-                            playing: player.current?.id == e.station.id,
-                            onTap: { player.play(e.station) },
-                            epgTitle: e.next?.title)
-                            .frame(width: 128)
-                    }
+            CardCarousel {
+                ForEach(entries) { e in
+                    StationGridCard(
+                        station: e.station,
+                        playing: player.current?.id == e.station.id,
+                        onTap: { player.play(e.station) },
+                        epgTitle: e.next?.title)
+                        .frame(width: 128)
                 }
             }
-            .frame(height: 176)
         }
     }
 }
@@ -491,27 +481,29 @@ struct DiscoverTabView: View {
 struct BroadcastTabView: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
+    @State private var showManageFavorites = false
 
     var body: some View {
         let favorites = store.favoriteStations()
         let recent = store.recentStations()
         let frequent = store.frequentStations()
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 30) {
-                PageTitle(title: "广播")
-                if !favorites.isEmpty { favoriteSection(favorites) }
-                if !frequent.isEmpty { frequentSection(frequent) }
-                if !recent.isEmpty { recentSection(recent) }
-                if favorites.isEmpty && recent.isEmpty && frequent.isEmpty { emptyState }
+        PanelScaffold {
+            PageTitle(title: "广播")
+            if !favorites.isEmpty { favoriteSection(favorites) }
+            if !frequent.isEmpty { frequentSection(frequent) }
+            if !recent.isEmpty { recentSection(recent) }
+            if favorites.isEmpty && recent.isEmpty && frequent.isEmpty {
+                PanelEmptyState(
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "还没有收听记录",
+                    message: "在发现或资料库中打开电台，这里会显示最近和经常收听的台。"
+                )
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-            .padding(.bottom, 108)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 20, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("")
+        .sheet(isPresented: $showManageFavorites) {
+            FavoriteManageSheet()
+                .environmentObject(store)
+        }
     }
 
     /// 取当前/即将节目名作为卡片节目单副标题；无节目单时返回 nil。
@@ -522,86 +514,64 @@ struct BroadcastTabView: View {
 
     private func favoriteSection(_ list: [RadioStation]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
+            // 占满整行后用 overlay 放右侧管理按钮：按钮不参与撑高标题行，
+            // 收藏标题到卡片的间距与其他分组保持一致。
             SectionHeader(title: "收藏", showsChevron: true)
-            HorizontalCarousel {
-                HStack(spacing: 12) {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { _, station in
-                        StationGridCard(
-                            station: station,
-                            playing: player.current?.id == station.id,
-                            onTap: { player.play(station) },
-                            epgTitle: epgTitle(for: station))
-                            .frame(width: 128)
-                            .draggable(station.id)
-                            .dropDestination(for: String.self) { ids, location in
-                                guard let dragged = ids.first, dragged != station.id else { return false }
-                                store.moveFavorite(draggedId: dragged, to: station.id, after: location.x > 64)
-                                return true
-                            }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .trailing) {
+                    Button {
+                        showManageFavorites = true
+                    } label: {
+                        Label("管理", systemImage: "arrow.up.arrow.down")
                     }
-                    // 末尾落点：拖拽到此追加到收藏末尾。
-                    Rectangle()
-                        .fill(Color.clear)
-                        .frame(width: 12, height: 176)
-                        .dropDestination(for: String.self) { ids, _ in
-                            guard let dragged = ids.first else { return false }
-                            store.moveFavorite(draggedId: dragged, to: nil, after: true)
-                            return true
-                        }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("管理收藏排序")
+                }
+            CardCarousel {
+                ForEach(list) { station in
+                    StationGridCard(
+                        station: station,
+                        playing: player.current?.id == station.id,
+                        onTap: { player.play(station) },
+                        epgTitle: epgTitle(for: station))
+                        .frame(width: 128)
                 }
             }
-            .frame(height: 176)
         }
     }
 
     private func recentSection(_ list: [RadioStation]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "最近收听", showsChevron: true)
-            HorizontalCarousel {
-                HStack(spacing: 12) {
-                    ForEach(list) { station in
-                        StationGridCard(
-                            station: station,
-                            playing: player.current?.id == station.id,
-                            onTap: { player.play(station) })
-                            .frame(width: 128)
-                    }
+            CardCarousel {
+                ForEach(list) { station in
+                    StationGridCard(
+                        station: station,
+                        playing: player.current?.id == station.id,
+                        onTap: { player.play(station) })
+                        .frame(width: 128)
                 }
             }
-            .frame(height: 176)
         }
     }
 
     private func frequentSection(_ list: [RadioStation]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SectionHeader(title: "经常收听", showsChevron: true)
-            HorizontalCarousel {
-                HStack(spacing: 12) {
-                    ForEach(list) { station in
-                        StationGridCard(
-                            station: station,
-                            playing: player.current?.id == station.id,
-                            onTap: { player.play(station) },
-                            epgTitle: epgTitle(for: station))
-                            .frame(width: 128)
-                    }
+            CardCarousel {
+                ForEach(list) { station in
+                    StationGridCard(
+                        station: station,
+                        playing: player.current?.id == station.id,
+                        onTap: { player.play(station) },
+                        epgTitle: epgTitle(for: station))
+                        .frame(width: 128)
                 }
             }
-            .frame(height: 176)
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 44)).foregroundStyle(.secondary)
-            Text("还没有收听记录").font(.title3).fontWeight(.semibold)
-            Text("在发现或资料库中打开电台，这里会显示最近和经常收听的台。")
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .padding(60)
-    }
 }
 
 // MARK: - 发现页子视图
@@ -631,6 +601,64 @@ struct PageTitle: View {
         Text(title)
             .font(.system(size: 26, weight: .bold))
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 发现 / 广播 / 资料库三个主面板共用的滚动骨架。
+/// 统一水平边距、顶部 inset、标题到内容的节奏与底部播放栏留白，
+/// 避免各页各维护一套 padding / contentMargins 后出现像素级漂移。
+/// 内容区固定为 leading 对齐、30pt 分组间距的 LazyVStack。
+struct PanelScaffold<Content: View>: View {
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 30) {
+                content()
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 24)
+            .padding(.bottom, 108)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+        .contentMargins(.top, 20, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .navigationTitle("")
+    }
+}
+
+/// 三页统一的空状态：图标 + 标题 + 说明（可选补充行），在滚动可视区内居中。
+struct PanelEmptyState: View {
+    let icon: String
+    let title: String
+    let message: String
+    var footnote: String? = nil
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 44))
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.title3)
+                .fontWeight(.semibold)
+            Text(message)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if let footnote {
+                Text(footnote)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 40)
+        .containerRelativeFrame(.vertical)
     }
 }
 
@@ -701,18 +729,15 @@ struct StationGridView: View {
             ForEach(groups, id: \.name) { group in
                 VStack(alignment: .leading, spacing: 14) {
                     SectionHeader(title: group.name, showsChevron: true)
-                    HorizontalCarousel {
-                        HStack(spacing: 12) {
-                            ForEach(group.items) { s in
-                                StationGridCard(
-                                    station: s,
-                                    playing: player.current?.id == s.id,
-                                    onTap: { player.play(s) })
-                                    .frame(width: 128)
-                            }
+                    CardCarousel {
+                        ForEach(group.items) { s in
+                            StationGridCard(
+                                station: s,
+                                playing: player.current?.id == s.id,
+                                onTap: { player.play(s) })
+                                .frame(width: 128)
                         }
                     }
-                    .frame(height: 176)
                 }
             }
         }
@@ -728,27 +753,25 @@ struct RadioTabView: View {
 
     var body: some View {
         let list = store.filteredStations()
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                headerRow
-                if store.stations.isEmpty {
-                    emptyState
-                } else if list.isEmpty {
-                    Spacer()
-                    Text("没有匹配的电台").foregroundStyle(.secondary)
-                    Spacer()
-                } else {
-                    StationGridView(stations: list)
-                }
+        PanelScaffold {
+            headerRow
+            if store.stations.isEmpty {
+                PanelEmptyState(
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "还没有订阅电台",
+                    message: "通过电台列表链接订阅，支持 M3U、PLS、XSPF、ASX 或 JSON，节目单可使用 XMLTV 或 JSON 格式。",
+                    footnote: "在设置里添加订阅源或导入本地列表。"
+                )
+            } else if list.isEmpty {
+                PanelEmptyState(
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "暂无可显示的电台",
+                    message: "当前订阅源中没有可显示的电台，可在设置中刷新订阅列表。"
+                )
+            } else {
+                StationGridView(stations: list)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-            .padding(.bottom, 108)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .contentMargins(.top, 20, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("")
         .onAppear {
             selectFirstSubscription()
             selected = store.subs.contains(where: { $0.id == store.activeFilter })
@@ -770,43 +793,26 @@ struct RadioTabView: View {
         store.stationCountBySub()
     }
 
-    /// 标题行：左上角大标题居左，分段控件整行水平居中，二者同一水平线。
+    /// 标题行：与发现/广播共用同一标题基线；订阅源胶囊以 overlay 整行居中，
+    /// 不参与撑高标题行，避免切换 tab 时标题与首排卡片上下跳动。
     private var headerRow: some View {
-        ZStack(alignment: .leading) {
-            PageTitle(title: "资料库")
-            chips.frame(maxWidth: .infinity)
-        }
+        PageTitle(title: "资料库")
+            .overlay(alignment: .center) { chips }
     }
 
     /// 订阅源切换：胶囊分段控件（选中段浮起紫胶囊 + 滑动过渡），整行居中排列。
     private var chips: some View {
-        HStack {
-            PillSegmentedControl(
-                selection: $selected,
-                items: store.subs.map { sub in
-                    (id: sub.id, title: "\(sub.name)  \(subCount[sub.id] ?? 0)")
-                }
-            )
-        }
-        .frame(maxWidth: .infinity)
+        PillSegmentedControl(
+            selection: $selected,
+            items: store.subs.map { sub in
+                (id: sub.id, title: "\(sub.name)  \(subCount[sub.id] ?? 0)")
+            }
+        )
         .onChange(of: selected) { _, nv in
             store.activeFilter = nv
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 44)).foregroundStyle(.secondary)
-            Text("还没有订阅电台").font(.title3).fontWeight(.semibold)
-            Text("通过电台列表链接订阅，支持 M3U、PLS、XSPF、ASX 或 JSON，\n节目单可使用 XMLTV 或 JSON 格式。")
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-            // 占位：订阅入口在设置面板「订阅源」分组
-            Text("在设置里添加订阅源或导入本地列表。").font(.subheadline).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(60)
-    }
 }
 
 // MARK: - 播放器底栏
@@ -1056,6 +1062,114 @@ struct LogoView: View {
     }
 }
 
+// MARK: - 收藏排序管理弹窗
+
+/// 收藏排序管理：用上移/下移箭头调整顺序、移除收藏，替代横向卡片上困难的拖拽排序。
+struct FavoriteManageSheet: View {
+    @EnvironmentObject private var store: RadioStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.favorites.isEmpty {
+                    ContentUnavailableView {
+                        Label("还没有收藏", systemImage: "star")
+                    } description: {
+                        Text("在电台卡片上右键选择「添加收藏」，收藏会按顺序显示在广播页。")
+                    }
+                } else {
+                    List {
+                        ForEach(store.favorites, id: \.self) { favoriteId in
+                            FavoriteOrderRow(favoriteId: favoriteId)
+                        }
+                    }
+                    .listStyle(.inset)
+                }
+            }
+            .navigationTitle("管理收藏")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .frame(width: 480, height: 520)
+    }
+}
+
+/// 收藏管理列表中的一行：台标、名称/来源，右侧上移、下移、移除。
+private struct FavoriteOrderRow: View {
+    @EnvironmentObject private var store: RadioStore
+    let favoriteId: String
+
+    private var station: RadioStation? {
+        store.stations.first { $0.id == favoriteId }
+    }
+
+    private var subtitle: String {
+        guard let s = station else { return "该电台已不在当前订阅列表，可移除这条记录" }
+        let parts = [s.group, s.tags]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? " " : parts.joined(separator: " · ")
+    }
+
+    private var isFirst: Bool { store.favorites.first == favoriteId }
+    private var isLast: Bool { store.favorites.last == favoriteId }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            LogoView(url: station?.logo ?? "", size: 38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(station?.name ?? "已失效的电台")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(station == nil ? .secondary : .primary)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 2) {
+                actionButton("chevron.up", help: "上移", disabled: isFirst) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        store.moveFavorite(id: favoriteId, up: true)
+                    }
+                }
+                actionButton("chevron.down", help: "下移", disabled: isLast) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        store.moveFavorite(id: favoriteId, up: false)
+                    }
+                }
+                actionButton("xmark", help: "移除收藏", destructive: true) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        store.removeFavorite(id: favoriteId)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func actionButton(_ symbol: String, help: String, destructive: Bool = false,
+                              disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 28, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(destructive ? Color.red.opacity(0.85) : Color.secondary)
+        .opacity(disabled ? 0.3 : 1)
+        .disabled(disabled)
+        .help(help)
+    }
+}
+
 // MARK: - 添加订阅弹窗
 
 struct AddSubscriptionSheet: View {
@@ -1065,6 +1179,13 @@ struct AddSubscriptionSheet: View {
     @State private var name = ""
     @State private var epg = ""
     @State private var adding = false
+
+    /// 以独立窗口承载时，由窗口控制器注入用于关闭窗口；sheet 语境下为 nil。
+    private let onFinished: (() -> Void)?
+
+    init(onFinished: (() -> Void)? = nil) {
+        self.onFinished = onFinished
+    }
 
     var body: some View {
         NavigationStack {
@@ -1090,7 +1211,7 @@ struct AddSubscriptionSheet: View {
             .navigationTitle("订阅电台列表")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") { finish() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("添加") {
@@ -1098,7 +1219,7 @@ struct AddSubscriptionSheet: View {
                         Task {
                             await store.addSubscription(url: url, name: name, epgUrl: epg)
                             adding = false
-                            dismiss()
+                            finish()
                         }
                     }
                     .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty || adding)
@@ -1106,6 +1227,11 @@ struct AddSubscriptionSheet: View {
             }
         }
         .frame(width: 520, height: 430)
+    }
+
+    private func finish() {
+        dismiss()
+        onFinished?()
     }
 }
 
@@ -1118,6 +1244,13 @@ struct ImportLocalSheet: View {
     @State private var epg = ""
     @State private var picked: URL?
     @State private var importing = false
+
+    /// 以独立窗口承载时用于关闭窗口；sheet 语境下为 nil。
+    private let onFinished: (() -> Void)?
+
+    init(onFinished: (() -> Void)? = nil) {
+        self.onFinished = onFinished
+    }
 
     private var pickedName: String { picked?.lastPathComponent ?? "" }
 
@@ -1152,7 +1285,7 @@ struct ImportLocalSheet: View {
             .navigationTitle("导入本地列表")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button("取消") { finish() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("添加") {
@@ -1162,7 +1295,7 @@ struct ImportLocalSheet: View {
                                 await store.addLocalSubscription(fileURL: picked, name: name, epgUrl: epg)
                             }
                             importing = false
-                            dismiss()
+                            finish()
                         }
                     }
                     .disabled(picked == nil || importing)
@@ -1170,6 +1303,11 @@ struct ImportLocalSheet: View {
             }
         }
         .frame(width: 520, height: 430)
+    }
+
+    private func finish() {
+        dismiss()
+        onFinished?()
     }
 
     private func pickFile() {
@@ -1195,8 +1333,12 @@ struct SubscriptionSettingsSheet: View {
     @State private var epg: String
     @State private var confirmDelete = false
 
-    init(sub: Subscription) {
+    /// 以独立窗口承载时用于关闭窗口；sheet 语境下为 nil。
+    private let onFinished: (() -> Void)?
+
+    init(sub: Subscription, onFinished: (() -> Void)? = nil) {
         self.sub = sub
+        self.onFinished = onFinished
         _name = State(initialValue: sub.name)
         _epg = State(initialValue: sub.epgUrl)
     }
@@ -1257,19 +1399,19 @@ struct SubscriptionSettingsSheet: View {
             .navigationTitle("订阅设置")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { dismiss() }
+                    Button("返回") { finish() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         store.updateSub(sub, name: name, epgUrl: epg)
-                        dismiss()
+                        finish()
                     }
                 }
             }
             .alert("移除订阅", isPresented: $confirmDelete) {
                 Button("移除", role: .destructive) {
                     store.removeSub(sub)
-                    dismiss()
+                    finish()
                 }
                 Button("取消", role: .cancel) {}
             } message: {
@@ -1277,5 +1419,10 @@ struct SubscriptionSettingsSheet: View {
             }
         }
         .frame(width: 460, height: 460)
+    }
+
+    private func finish() {
+        dismiss()
+        onFinished?()
     }
 }

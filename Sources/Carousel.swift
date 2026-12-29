@@ -106,3 +106,25 @@ final class DraggableScrollView: NSScrollView {
         true
     }
 }
+
+/// 主面板统一的横向卡片轨道视口：固定 176pt 高、卡片顶部对齐、12pt 间距。
+/// 必须在内容层固定高度并顶部对齐：收藏组末尾的拖拽落点等子视图会把 HStack
+/// 撑到 176pt，而卡片自然高度略小，HStack 默认居中会把卡片向下挤，使该组
+/// 「标题 → 卡片」间距比其他组大。所有分组共用此容器后节奏完全一致。
+struct CardCarousel<Content: View>: View {
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        HorizontalCarousel {
+            HStack(alignment: .top, spacing: 12) {
+                content()
+            }
+            .frame(height: 176, alignment: .top)
+        }
+        .frame(height: 176)
+    }
+}

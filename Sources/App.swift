@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.16.25"
+    private let appVersion = "1.16.27"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -105,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titleVisibility = .visible
         window.titlebarAppearsTransparent = true
+        // 红叉关闭只 orderOut、不释放窗口：菜单栏常驻 App 需反复唤回同一窗口及其选中/滚动状态。
+        window.isReleasedWhenClosed = false
         window.toolbarStyle = .unified
         // 按「窗口背景」偏好配置：默认透明毛玻璃透出桌面；开启不透明后铺窗口底色。
         WindowAppearance.apply(to: window)
@@ -131,6 +133,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         mainWindow = window
+    }
+
+    /// 从菜单栏「打开主窗口」唤回窗口：对齐 Dock 策略、还原最小化、前置激活；
+    /// 窗口被关闭（仅 orderOut）时重新显示，极端情况下 mainWindow 丢失则重建。
+    func showMainWindow() {
+        applyDockPreference()
+        NSApp.activate(ignoringOtherApps: true)
+        guard let window = mainWindow else {
+            buildMainWindow()
+            return
+        }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+
+    /// 点程序坞图标且当前无可见窗口时，把主窗口唤回（关红叉后点 Dock 也能重开）。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showMainWindow() }
+        return true
     }
 
     // MARK: - 主菜单
@@ -168,7 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc @MainActor private func openSettings() {
-        SettingsWindowController.shared.show()
+        NSApp.activate(ignoringOtherApps: true)
+        StatusBarController.shared?.showPanel()
     }
 
     @objc private func refreshSubs() {

@@ -18,7 +18,7 @@ enum WindowAppearance {
         w.backgroundColor = isOpaque ? .windowBackgroundColor : .clear
     }
 
-    /// 设置变化后立刻作用于已打开的主窗口（设置窗口本身保持常规底色）
+    /// 设置变化后立刻作用于已打开的主窗口
     static func applyToOpenWindows() {
         for w in NSApp.windows where w.contentViewController is NSHostingController<RootView> {
             apply(to: w)
@@ -26,16 +26,15 @@ enum WindowAppearance {
     }
 }
 
-/// 设置页：侧栏透明度、订阅源导入/添加
-struct SettingsView: View {
+// MARK: - 左键菜单栏设置面板
+
+/// 状态栏左键弹出的设置面板：外观、通用（刷新 / iCloud）、睡眠定时、订阅源管理。
+struct MenuBarSettingsView: View {
     @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var sleep: SleepTimer
     @ObservedObject private var cloudSync = CloudSync.shared
+
     @AppStorage("sidebarOpacity") private var sidebarOpacity = 0.0
-    @State private var showAdd = false
-    @State private var showImport = false
-    @State private var editTarget: Subscription?
-    @State private var deleteTarget: Subscription?
 
     private var opacityPercent: String {
         "\(Int((sidebarOpacity * 100).rounded()))%"
@@ -52,38 +51,39 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ZStack {
-            GlassBackground().ignoresSafeArea()
-            Form {
+        Form {
+            // 外观
             Section {
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
                         Text("侧边栏透明度")
-                        Text("调整侧栏背景的实底程度，越靠右越不透出桌面。")
-                            .font(.callout)
+                        Spacer()
+                        Text(opacityPercent)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: 44, alignment: .trailing)
                     }
-                    Spacer(minLength: 12)
                     Slider(value: $sidebarOpacity, in: 0...1)
-                        .frame(width: 160)
                         .tint(.accentColor)
-                    Text(opacityPercent)
-                        .monospacedDigit()
+                    Text("调整侧栏背景的实底程度，越靠右越不透出桌面。")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
-                        .frame(width: 40, alignment: .trailing)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.vertical, 2)
             }
+
+            // 通用
             Section {
-                HStack(alignment: .center, spacing: 16) {
+                HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("刷新订阅")
-                        Text("重新拉取订阅电台列表与节目单。")
+                        Text("重新拉取电台列表与节目单。")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 8)
                     Button {
                         Task { await store.refreshAll() }
                     } label: {
@@ -92,7 +92,7 @@ struct SettingsView: View {
                     .buttonStyle(.bordered)
                     .disabled(store.isBusy)
                 }
-                HStack(alignment: .center, spacing: 16) {
+                HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("iCloud 同步")
                         Text(syncStatusText)
@@ -100,11 +100,11 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 8)
                     Button {
                         store.syncNow()
                     } label: {
-                        Label("立即同步", systemImage: "cloud")
+                        Label("同步", systemImage: "cloud")
                     }
                     .buttonStyle(.bordered)
                     .disabled(cloudSync.state == .syncing)
@@ -112,14 +112,16 @@ struct SettingsView: View {
             } header: {
                 Text("通用")
             }
+
+            // 睡眠定时
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     if sleep.isActive {
-                        HStack {
-                            Spacer()
+                        HStack(spacing: 8) {
                             Label(sleep.remainingText, systemImage: "clock.fill")
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
+                            Spacer()
                             Button {
                                 sleep.cancel()
                             } label: {
@@ -128,24 +130,28 @@ struct SettingsView: View {
                             .buttonStyle(.borderless)
                         }
                     }
-                    HStack(alignment: .center, spacing: 10) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
+                              spacing: 8) {
                         ForEach(SleepTimer.presets, id: \.self) { min in
                             Button {
                                 sleep.start(minutes: min)
                             } label: {
-                                Text("\(min) 分钟")
-                                    .monospacedDigit()
-                                    .frame(minWidth: 54)
+                                Text("\(min)分钟")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 28)
                             }
                             .buttonStyle(.bordered)
-                            .fixedSize(horizontal: true, vertical: false)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .center)
                 }
+                .padding(.vertical, 2)
             } header: {
                 Text("睡眠定时")
             }
+
+            // 订阅源
             Section {
                 if store.subs.isEmpty {
                     Text("还没有订阅源，通过链接添加或导入本地列表。")
@@ -156,20 +162,20 @@ struct SettingsView: View {
                     ForEach(store.subs) { sub in
                         SubscriptionRowView(
                             sub: sub,
-                            onRename: { editTarget = sub },
-                            onDelete: { deleteTarget = sub })
+                            onRename: { SubscriptionFormPresenter.shared.edit(sub) },
+                            onDelete: { confirmDelete(sub) })
                     }
                 }
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Spacer()
                     Button {
-                        showAdd = true
+                        SubscriptionFormPresenter.shared.add()
                     } label: {
                         Label("添加订阅源", systemImage: "plus")
                     }
                     .buttonStyle(.bordered)
                     Button {
-                        showImport = true
+                        SubscriptionFormPresenter.shared.importLocal()
                     } label: {
                         Label("导入本地", systemImage: "folder")
                     }
@@ -178,99 +184,87 @@ struct SettingsView: View {
             } header: {
                 Text("订阅源")
             }
-            }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .frame(width: 560)
         }
-        .frame(width: 560)
-        .sheet(isPresented: $showAdd) { AddSubscriptionSheet() }
-        .sheet(isPresented: $showImport) { ImportLocalSheet() }
-        .sheet(item: $editTarget) { sub in
-            SubscriptionSettingsSheet(sub: sub)
-        }
-        .alert("删除订阅", item: $deleteTarget) { target in
-            Button("删除", role: .destructive) {
-                store.removeSub(target)
-                deleteTarget = nil
-            }
-            Button("取消", role: .cancel) { deleteTarget = nil }
-        } message: { target in
-            Text("删除订阅「\(target.name)」及其电台？")
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    /// 删除订阅用系统确认框；popover 为临时面板，避免在其上挂 alert 的生命周期问题。
+    private func confirmDelete(_ sub: Subscription) {
+        let alert = NSAlert()
+        alert.messageText = "删除订阅「\(sub.name)」及其电台？"
+        alert.alertStyle = .warning
+        let delete = alert.addButton(withTitle: "删除")
+        delete.hasDestructiveAction = true
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.removeSub(sub)
         }
     }
 }
 
-/// 透明拦截层：覆盖在主面板上，命中测试吃掉所有点击，使下层控件不可操作
-private final class InteractionBlockerView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        return hit == nil ? nil : self
-    }
-}
+// MARK: - 订阅添加 / 编辑 / 导入二级窗口
 
-/// 设置窗口的持有者：独立浮动窗口；打开期间锁定主窗口交互，关闭后恢复
+/// 订阅表单本身是固定尺寸的 NavigationStack 大表单，不适合塞进窄菜单栏面板，
+/// 统一用独立窗口承载；不锁定主窗口交互，关闭后即释放。
 @MainActor
-final class SettingsWindowController: NSObject, NSWindowDelegate {
-    static let shared = SettingsWindowController()
+final class SubscriptionFormPresenter: NSObject, NSWindowDelegate {
+    static let shared = SubscriptionFormPresenter()
+
     private var window: NSWindow?
-    private var lockedMain: NSWindow?
-    private var blockerView: InteractionBlockerView?
 
-    /// 定位承载主界面的窗口（RootView 宿主）
-    private func mainAppWindow() -> NSWindow? {
-        NSApp.windows.first { $0.contentViewController is NSHostingController<RootView> }
+    func add() {
+        StatusBarController.shared?.closePanel()
+        show(title: "添加订阅源", size: NSSize(width: 520, height: 430)) {
+            AddSubscriptionSheet(onFinished: { [weak self] in self?.close() })
+        }
     }
 
-    func show() {
-        if let w = window {
-            NSApp.activate(ignoringOtherApps: true)
-            w.makeKeyAndOrderFront(nil)
-            lockMain()
-            return
+    func importLocal() {
+        StatusBarController.shared?.closePanel()
+        show(title: "导入本地列表", size: NSSize(width: 520, height: 430)) {
+            ImportLocalSheet(onFinished: { [weak self] in self?.close() })
         }
-        let host = NSHostingController(rootView: SettingsView()
-            .environmentObject(RadioStore.shared)
-            .environmentObject(PlayerManager.shared)
-            .environmentObject(SleepTimer.shared))
-        let w = NSWindow(contentViewController: host)
-        w.title = "设置"
-        w.styleMask = [.titled, .closable, .fullSizeContentView]
-        w.titlebarAppearsTransparent = true
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.isReleasedWhenClosed = false
-        w.delegate = self
-        if let cv = w.contentView {
-            w.setContentSize(cv.fittingSize)
-        }
-        w.center()
-        window = w
-        NSApp.activate(ignoringOtherApps: true)
-        w.makeKeyAndOrderFront(nil)
-        lockMain()
     }
 
-    /// 打开设置期间禁用主面板的点击与键盘操作
-    private func lockMain() {
-        guard let main = mainAppWindow(), let content = main.contentView else { return }
-        if blockerView == nil {
-            let blocker = InteractionBlockerView(frame: content.bounds)
-            blocker.autoresizingMask = [.width, .height]
-            content.addSubview(blocker)
-            blockerView = blocker
+    func edit(_ sub: Subscription) {
+        StatusBarController.shared?.closePanel()
+        show(title: "订阅设置", size: NSSize(width: 460, height: 460)) {
+            SubscriptionSettingsSheet(sub: sub, onFinished: { [weak self] in self?.close() })
         }
-        lockedMain = main
     }
 
-    /// 设置关闭后恢复主面板操作
-    private func unlockMain() {
-        blockerView?.removeFromSuperview()
-        blockerView = nil
-        lockedMain = nil
+    func close() {
+        window?.close()
+        window = nil
     }
 
     func windowWillClose(_ notification: Notification) {
-        unlockMain()
+        if let w = notification.object as? NSWindow, w === window {
+            window = nil
+        }
+    }
+
+    private func show<Content: View>(title: String, size: NSSize,
+                                     @ViewBuilder content: () -> Content) {
+        close()
+        let root = content()
+            .environmentObject(RadioStore.shared)
+            .environmentObject(PlayerManager.shared)
+            .environmentObject(SleepTimer.shared)
+        let host = NSHostingController(rootView: root)
+        let w = NSWindow(contentViewController: host)
+        w.title = title
+        w.styleMask = [.titled, .closable, .fullSizeContentView]
+        w.titlebarAppearsTransparent = true
+        w.isOpaque = true
+        w.backgroundColor = .windowBackgroundColor
+        w.setContentSize(size)
+        w.center()
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        window = w
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
     }
 }

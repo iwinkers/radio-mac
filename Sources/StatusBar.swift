@@ -3,30 +3,23 @@ import SwiftUI
 
 // MARK: - 状态栏（菜单栏）项
 
+/// 左键弹出设置面板，右键（或 control-点按）弹出原生菜单。
 @MainActor
 final class StatusBarController: NSObject, NSMenuDelegate {
+    static weak var shared: StatusBarController?
+
     private let statusItem: NSStatusItem
-    private let menu = NSMenu()
-    private unowned let player: PlayerManager
-    private unowned let store: RadioStore
+    private var popover: NSPopover?
 
     static let hideDockKey = "hideDockIcon"
-
-    /// 是否隐藏程序坞图标（菜单栏常驻模式）。
-    private var hideDockIcon: Bool {
-        UserDefaults.standard.bool(forKey: Self.hideDockKey)
-    }
 
     /// 上次切换 Dock 策略的时间，用于防抖（Dock 显隐动画约百余毫秒，连点会残留两个图标）。
     private var lastPolicyToggle = Date.distantPast
 
     override init() {
-        player = PlayerManager.shared
-        store = RadioStore.shared
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
-        menu.delegate = self
-        statusItem.menu = menu
+        Self.shared = self
         setupButton()
     }
 
@@ -37,108 +30,184 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         image?.isTemplate = true
         button.image = image
         button.toolTip = "少年先生的电台"
+        // 不长期挂 statusItem.menu：否则左右键都弹同一个菜单。
+        // 统一 action 按事件类型分流；右键时临时挂菜单并由系统弹出，关闭后摘除。
+        button.target = self
+        button.action = #selector(statusButtonClicked)
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
 
-    // 菜单每次展开前按当前播放状态重建
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
+    @objc private func statusButtonClicked() {
+        let event = NSApp.currentEvent
+        let isRight = event?.type == .rightMouseUp
+            || (event?.type == .leftMouseUp && event?.modifierFlags.contains(.control) == true)
+        if isRight {
+            showContextMenu()
+        } else {
+            togglePanel()
+        }
+    }
 
-        let header = NSMenuItem(title: player.current?.name ?? "未在播放", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
+    // MARK: - 左键设置面板
 
-        if player.current != nil {
-            let toggle = NSMenuItem(title: player.isPlaying ? "暂停" : "继续播放",
-                                    action: #selector(togglePlay), keyEquivalent: "p")
-            toggle.target = self
-            menu.addItem(toggle)
+    private func togglePanel() {
+        if let pop = popover, pop.isShown {
+            pop.performClose(nil)
+        } else {
+            showPanel()
+        }
+    }
 
-            let stop = NSMenuItem(title: "停止播放",
-                                  action: #selector(stopPlay), keyEquivalent: "")
-            stop.target = self
-            menu.addItem(stop)
+    /// 主菜单「设置 ⌘,」与主窗口左上角图标入口。
+    func showPanel() {
+        guard let button = statusItem.button else { return }
+
+        let root = MenuBarSettingsView()
+            .environmentObject(RadioStore.shared)
+            .environmentObject(PlayerManager.shared)
+            .environmentObject(SleepTimer.shared)
+
+        if let pop = popover {
+            pop.contentViewController = NSHostingController(rootView: root)
+            pop.contentSize = NSSize(width: 380, height: 640)
+            if !pop.isShown {
+                pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            }
+        } else {
+            let pop = NSPopover()
+            pop.behavior = .transient
+            pop.animates = true
+            pop.contentViewController = NSHostingController(rootView: root)
+            pop.contentSize = NSSize(width: 380, height: 640)
+            pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover = pop
         }
 
-        menu.addItem(.separator())
-
-        let refresh = NSMenuItem(title: "刷新全部订阅",
-                                 action: #selector(refreshSubs), keyEquivalent: "r")
-        refresh.target = self
-        menu.addItem(refresh)
-
-        let show = NSMenuItem(title: "打开主窗口",
-                              action: #selector(showMainWindow), keyEquivalent: "")
-        show.target = self
-        menu.addItem(show)
-
-        menu.addItem(.separator())
-
-        let checkUpdate = NSMenuItem(title: "检查更新…",
-                                     action: #selector(checkUpdate), keyEquivalent: "")
-        checkUpdate.target = self
-        menu.addItem(checkUpdate)
-
-        let auto = NSMenuItem(title: "自动更新",
-                             action: #selector(toggleAutoUpdate), keyEquivalent: "")
-        auto.target = self
-        auto.state = Updater.shared.autoUpdate ? .on : .off
-        menu.addItem(auto)
-
-        let dock = NSMenuItem(title: "隐藏程序坞图标",
-                              action: #selector(toggleHideDockIcon), keyEquivalent: "")
-        dock.target = self
-        dock.state = hideDockIcon ? .on : .off
-        menu.addItem(dock)
-
-        menu.addItem(.separator())
-
-        let quit = NSMenuItem(title: "退出少年先生的电台",
-                              action: #selector(quitApp), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
-
-        statusItem.button?.toolTip = player.current?.name ?? "少年先生的电台"
+        NSApp.activate(ignoringOtherApps: true)
+        statusItem.button?.toolTip = PlayerManager.shared.current?.name ?? "少年先生的电台"
     }
 
-    // MARK: - Actions
+    /// 打开订阅二级窗口前收起面板，避免临时 popover 与表单窗口争抢焦点。
+    func closePanel() {
+        popover?.performClose(nil)
+    }
 
-    @objc private func togglePlay() { player.toggle() }
+    // MARK: - 右键原生菜单
 
-    @objc private func stopPlay() { player.stop() }
+    private func showContextMenu() {
+        popover?.performClose(nil)
 
-    @objc private func refreshSubs() { Task { await store.refreshAll() } }
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
 
-    @objc private func checkUpdate() { Updater.shared.checkForUpdates(interactive: true) }
+        let player = PlayerManager.shared
+        if let current = player.current {
+            let header = NSMenuItem(title: current.name, action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+
+            let playTitle = player.isPlaying ? "暂停" : "继续"
+            menu.addItem(makeItem(playTitle, #selector(togglePlay)))
+            menu.addItem(makeItem("停止", #selector(stopPlay)))
+            menu.addItem(.separator())
+        }
+
+        menu.addItem(makeItem("设置…", #selector(openSettingsPanel), keyEquivalent: ","))
+        let refresh = makeItem("刷新全部订阅", #selector(refreshSubs), keyEquivalent: "r")
+        refresh.isEnabled = !RadioStore.shared.isBusy
+        menu.addItem(refresh)
+        menu.addItem(makeItem("打开主窗口", #selector(showMainWindow)))
+        menu.addItem(.separator())
+
+        menu.addItem(makeItem("检查更新…", #selector(checkUpdate)))
+
+        let autoItem = makeItem("自动更新", #selector(toggleAutoUpdate))
+        autoItem.state = Updater.shared.autoUpdate ? .on : .off
+        menu.addItem(autoItem)
+
+        let dockItem = makeItem("隐藏程序坞图标", #selector(toggleHideDockIcon))
+        dockItem.state = UserDefaults.standard.bool(forKey: Self.hideDockKey) ? .on : .off
+        menu.addItem(dockItem)
+
+        menu.addItem(.separator())
+        menu.addItem(makeItem("退出", #selector(quitApp), keyEquivalent: "q"))
+
+        // 临时挂到 statusItem，由系统在状态栏正确位置弹出；关闭后在 menuDidClose 摘除。
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        DispatchQueue.main.async { [weak self] in
+            self?.statusItem.menu = nil
+        }
+    }
+
+    private func makeItem(_ title: String, _ action: Selector,
+                          keyEquivalent: String = "") -> NSMenuItem {
+        NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
+            .also { $0.target = self }
+    }
+
+    // MARK: - 菜单动作
+
+    @objc private func togglePlay() {
+        PlayerManager.shared.toggle()
+    }
+
+    @objc private func stopPlay() {
+        PlayerManager.shared.stop()
+    }
+
+    @objc private func openSettingsPanel() {
+        showPanel()
+    }
+
+    @objc private func refreshSubs() {
+        Task { await RadioStore.shared.refreshAll() }
+    }
+
+    @objc private func checkUpdate() {
+        Updater.shared.checkForUpdates(interactive: true)
+    }
 
     @objc private func toggleAutoUpdate() {
-        Updater.shared.autoUpdate.toggle()
-        if Updater.shared.autoUpdate {
+        let enabled = !Updater.shared.autoUpdate
+        Updater.shared.autoUpdate = enabled
+        if enabled {
             Updater.shared.checkForUpdates(interactive: false)
         }
     }
 
     @objc private func toggleHideDockIcon() {
-        // 防抖：Dock 显隐动画需要百余毫秒，快速连点可能残留两个图标。
-        guard Date().timeIntervalSince(lastPolicyToggle) > 0.15 else { return }
-        lastPolicyToggle = Date()
-        let next = !hideDockIcon
-        UserDefaults.standard.set(next, forKey: Self.hideDockKey)
-        UserDefaults.standard.synchronize()
-        applyDockPolicy(hidden: next)
+        let hidden = !UserDefaults.standard.bool(forKey: Self.hideDockKey)
+        UserDefaults.standard.set(hidden, forKey: Self.hideDockKey)
+        applyDockPolicy(hidden: hidden)
     }
 
-    /// 应用 Dock 显隐策略。切到 accessory 会把 App 去激活，需补一次激活以保持窗口焦点与键盘输入。
     private func applyDockPolicy(hidden: Bool) {
+        guard Date().timeIntervalSince(lastPolicyToggle) > 0.15 else { return }
+        lastPolicyToggle = Date()
         NSApp.setActivationPolicy(hidden ? .accessory : .regular)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func showMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        if let win = NSApp.mainWindow ?? NSApp.windows.first {
-            win.makeKeyAndOrderFront(nil)
-        }
+        // 窗口的持有/重建统一交给 AppDelegate：不能靠 contentViewController 类型猜测，
+        // 因为 RootView 经过 environmentObject/frame 包装后并非 NSHostingController<RootView>。
+        (NSApp.delegate as? AppDelegate)?.showMainWindow()
     }
 
-    @objc private func quitApp() { NSApp.terminate(nil) }
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+}
+
+private extension NSMenuItem {
+    /// 便于在构造时配置 target。
+    func also(_ configure: (NSMenuItem) -> Void) -> NSMenuItem {
+        configure(self)
+        return self
+    }
 }
