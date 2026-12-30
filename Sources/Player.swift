@@ -9,7 +9,10 @@ final class PlayerManager: ObservableObject {
     @Published var current: RadioStation?
     @Published var isPlaying = false
     @Published var volume: Float = 0.9 {
-        didSet { player?.volume = volume }
+        didSet {
+            player?.volume = volume
+            scheduleVolumePersist()
+        }
     }
     @Published var error: String?
 
@@ -22,6 +25,61 @@ final class PlayerManager: ObservableObject {
     private var retryCount = 0
     /// 缓冲判定为卡死的等待时长（秒）：超时仍未恢复才重试。
     private static let stallTimeout: TimeInterval = 6
+    /// 暂停后保留播放项多久，再释放网络连接与解码资源（秒）。
+    private static let idleReleaseDelay: TimeInterval = 600
+    /// 长暂停资源释放任务；恢复播放/切台/停止时取消。
+    private var idleReleaseTask: Task<Void, Never>?
+    /// 音量滑杆连续拖动时的尾部落盘任务，避免每一帧都写 playback.json。
+    private var volumeSaveTask: Task<Void, Never>?
+
+    private init() {
+        // 恢复上次音量；旧版本无该字段时回退默认 0.9。init 中赋值不触发 didSet。
+        let saved = PlaybackStore.load().volume
+        _volume = Published(initialValue: Float(saved ?? 0.9))
+    }
+
+    /// 退出前同步保存一次音量（取消防抖等待）。
+    func flushVolume() {
+        volumeSaveTask?.cancel()
+        PlaybackStore.saveVolume(volume)
+    }
+
+    private func scheduleVolumePersist() {
+        volumeSaveTask?.cancel()
+        let v = volume
+        volumeSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            if Task.isCancelled { return }
+            PlaybackStore.saveVolume(v)
+        }
+    }
+
+    /// 暂停一段时间后释放 AVPlayer 持有的直播连接、缓冲与音频会话；
+    /// 保留 current，之后点播放由 toggle() 的无 player 分支重新起播。
+    private func scheduleIdleRelease() {
+        idleReleaseTask?.cancel()
+        idleReleaseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.idleReleaseDelay * 1_000_000_000))
+            guard let self, !Task.isCancelled, !self.isPlaying else { return }
+            self.releaseIdlePlayer()
+        }
+    }
+
+    private func cancelIdleRelease() {
+        idleReleaseTask?.cancel()
+        idleReleaseTask = nil
+    }
+
+    private func releaseIdlePlayer() {
+        guard player != nil, !isPlaying else { return }
+        statusObs?.invalidate(); statusObs = nil
+        stallObs?.invalidate(); stallObs = nil
+        cancelStallCheck()
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        player = nil
+        // 播放状态在暂停时已落盘为 false，这里只释放进程内资源，不再写盘/刷新 Widget。
+    }
 
     func play(_ station: RadioStation) {
         stop()
@@ -40,6 +98,7 @@ final class PlayerManager: ObservableObject {
         observe(item: item)
         player.play()
         isPlaying = true
+        cancelIdleRelease()
         // 最近收听历史：当前电台置顶去重，限长 20 条，供 Widget 底部小台标使用。
         var recent = PlaybackStore.load().recentIds ?? []
         recent.removeAll { $0 == station.id }
@@ -125,11 +184,13 @@ final class PlayerManager: ObservableObject {
         player = p
         observe(item: item)
         p.play()
+        cancelIdleRelease()
     }
 
     /// 播放失败/断流后把内存与快照回落为未播放，避免 Widget 残留暂停按钮。
     private func markPlaybackFailed() {
         isPlaying = false
+        cancelIdleRelease()
         PlaybackStore.save(currentId: current?.id, isPlaying: false)
     }
 
@@ -151,6 +212,8 @@ final class PlayerManager: ObservableObject {
             isPlaying = actual
             PlaybackStore.save(currentId: current?.id, isPlaying: actual)
         }
+        // 外部（音频路由变化/后台挂起）造成的暂停同样纳入空闲释放；在播则取消。
+        if isPlaying { cancelIdleRelease() } else { scheduleIdleRelease() }
     }
 
     /// 读取本地台标缓存原图，用于计算按钮主色；在后台线程调用。
@@ -174,6 +237,7 @@ final class PlayerManager: ObservableObject {
                 isPlaying = true
             }
             PlaybackStore.save(currentId: current?.id, isPlaying: isPlaying)
+            if isPlaying { cancelIdleRelease() } else { scheduleIdleRelease() }
         } else if let current {
             // 重启后无活跃音频会话、但保留了选中台：从 Widget 点继续时恢复播放该台。
             play(current)
@@ -184,6 +248,7 @@ final class PlayerManager: ObservableObject {
     }
 
     func stop() {
+        cancelIdleRelease()
         statusObs?.invalidate()
         statusObs = nil
         stallObs?.invalidate()

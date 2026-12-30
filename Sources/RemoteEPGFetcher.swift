@@ -9,6 +9,9 @@ enum RemoteEPGFetcher {
         var programs: [ProgramItem]
     }
 
+    /// 纯「时:分(:秒)」判定，远程节目单每条时间都会用到，静态复用。
+    private static let hmOnlyRegex = try! NSRegularExpression(pattern: #"^\d{1,2}:\d{2}(:\d{2})?$"#)
+
     // MARK: 占位符
 
     static func fillPlaceholders(_ raw: String, now: Date) -> String {
@@ -146,7 +149,7 @@ enum RemoteEPGFetcher {
             return Date(timeIntervalSince1970: Double(n))
         }
         // HH:MM（可带秒）
-        if t.range(of: #"^\d{1,2}:\d{2}(:\d{2})?$"#, options: .regularExpression) != nil {
+        if hmOnlyRegex.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil {
             return combine(hm: t, dateStr: dateStr, now: now)
         }
         // 其余交给通用解析（YYYYMMDDHHMMSS / ISO）
@@ -169,12 +172,25 @@ enum RemoteEPGFetcher {
         return cal.date(from: comps)
     }
 
+    /// 纯日期解析器全局复用：远程节目单逐条解析时避免反复创建并初始化 DateFormatter。
+    /// 固定 POSIX locale，避免受用户系统区域/日历设置影响；时区沿用系统默认（与旧实现一致）。
+    private static let dashDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static let compactDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        return f
+    }()
+
     private static func parseDateOnly(_ s: String) -> Date? {
         let clean = s.trimmingCharacters(in: .whitespaces)
-        let f1 = DateFormatter(); f1.dateFormat = "yyyy-MM-dd"
-        if let d = f1.date(from: clean) { return d }
-        let f2 = DateFormatter(); f2.dateFormat = "yyyyMMdd"
-        if let d = f2.date(from: clean) { return d }
-        return nil
+        if let d = dashDateFormatter.date(from: clean) { return d }
+        return compactDateFormatter.date(from: clean)
     }
 }

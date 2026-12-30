@@ -11,6 +11,62 @@ struct ProgramItem: Codable, Equatable, Identifiable, Sendable {
     var stopRaw: String?
 }
 
+/// 节目时间原始串格式判定（主 App 与 Widget 共享，不依赖仅主 App 编译的 Parser）。
+enum ProgramTimeFormat {
+    // EPG 裁剪/编码会对每个节目调用本判定，正则静态复用，避免反复编译。
+    private static let xmltvDatePrefix = try! NSRegularExpression(pattern: #"^\d{8}"#)
+    private static let isoDatePrefix = try! NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2}"#)
+    private static let hmPart = try! NSRegularExpression(pattern: #"\d{1,2}:\d{2}"#)
+
+    private static func matches(_ regex: NSRegularExpression, _ s: String) -> Bool {
+        regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    }
+
+    /// 是否为「每日 HH:mm 模板」（无绝对日期，跨天需按当天重新挂载），如 06:00、24:00。
+    /// 带绝对日期的 XMLTV / ISO / epoch 时间返回 false。
+    static func isDailyTimeOnly(_ raw: String?) -> Bool {
+        guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return false }
+        // epoch 秒（10 位）/毫秒（13 位）
+        if Int64(s) != nil, (s.count == 10 || s.count == 13) { return false }
+        // XMLTV yyyyMMddHHmmss 或 yyyy-MM-dd 绝对日期前缀
+        if matches(xmltvDatePrefix, s) { return false }
+        if matches(isoDatePrefix, s) { return false }
+        if s.contains("T") { return false }
+        // 仅当日时分（可带秒）
+        return matches(hmPart, s)
+    }
+}
+
+extension ProgramItem {
+    enum CodingKeys: String, CodingKey {
+        case start, stop, title, startRaw, stopRaw
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        start = try c.decodeIfPresent(Date.self, forKey: .start)
+        stop = try c.decodeIfPresent(Date.self, forKey: .stop)
+        title = try c.decode(String.self, forKey: .title)
+        startRaw = try c.decodeIfPresent(String.self, forKey: .startRaw)
+        stopRaw = try c.decodeIfPresent(String.self, forKey: .stopRaw)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(start, forKey: .start)
+        try c.encodeIfPresent(stop, forKey: .stop)
+        try c.encode(title, forKey: .title)
+        // 仅每日 HH:mm 模板保留原始串（跨天要按当天重挂载）；
+        // 绝对时间节目用 start/stop 两个 Date 已足够，省略较长的原始字符串以缩小快照。
+        if ProgramTimeFormat.isDailyTimeOnly(startRaw) {
+            try c.encodeIfPresent(startRaw, forKey: .startRaw)
+        }
+        if ProgramTimeFormat.isDailyTimeOnly(stopRaw) {
+            try c.encodeIfPresent(stopRaw, forKey: .stopRaw)
+        }
+    }
+}
+
 /// 发现页复用的电台 + 节目单条目：一次扫描同时算出当前/下一档，卡片直接取用，避免重复解析。
 struct StationEPG: Identifiable {
     let id: String
@@ -75,6 +131,9 @@ struct Subscription: Codable, Identifiable, Equatable, Sendable {
     var lastRefresh: Date?
     var status: String   // ok / loading / error
     var error: String
+    /// 用户最后一次编辑配置（名称 / 订阅地址 / EPG 地址）的时间。
+    /// 仅刷新播放列表状态不推进该时间；旧版本数据为 nil，合并时回退到 addedAt。
+    var updatedAt: Date?
 }
 
 // MARK: - 节目单库

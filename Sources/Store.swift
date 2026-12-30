@@ -27,6 +27,14 @@ final class RadioStore: ObservableObject {
     private var programCache: [String: [ProgramItem]] = [:]
     /// programCache 当前挂载的日历日；日表类节目只有 HH:mm，跨零点需按新一天重算。
     private var programCacheDay: Date = Calendar.current.startOfDay(for: Date())
+    /// currentNext 的边界缓存：在当前档结束/下一档开始前，查找结果不变，避免每个卡片重复线性扫描。
+    private struct NextCacheEntry {
+        /// 结果有效的截止时刻（当前档结束或下一档开始）；无明确边界时为 nil，随节目库失效。
+        let boundary: Date?
+        let cur: ProgramItem?
+        let next: ProgramItem?
+    }
+    private var nextCache: [String: NextCacheEntry] = [:]
     /// 各订阅源台数统计缓存：stations 变化时失效。
     private var subCountCache: [String: Int]?
     /// 电台列表内容版本号：stations 增删/替换时递增，供视图层判断分类/统计缓存是否过期。
@@ -54,8 +62,29 @@ final class RadioStore: ObservableObject {
     /// 防抖落盘任务：短时间内多次 save 合并为一次后台编码写盘。
     private var persistTask: Task<Void, Never>?
     private let persistDebounceNs: UInt64 = 1_200_000_000
+    /// 远程节目单逐台到达时的合并落盘任务：内存/UI 即时更新，仅把写盘再合并成尾部一次。
+    private var remotePersistTask: Task<Void, Never>?
     /// 预编译的小写搜索字段（按 station.id），避免每次按键重复拼接转小写。
     private var searchKeys: [String: String] = [:]
+    /// 资料库「过滤 + 分组」结果缓存：音量/播放态变化引发的 body 重算直接命中，不再扫全量电台。
+    private var libraryViewCache: ListGroupsCache?
+    /// 搜索「匹配 + 分组」结果缓存（单搜索词单槽）。
+    private var searchViewCache: ListGroupsCache?
+    /// 台标全量扫描/预取的合并任务：启动、云合并、多源连续刷新时只在停顿后跑一次。
+    private var logoRefreshTask: Task<Void, Never>?
+    /// 并发刷新源的忙计数：多个订阅并发时，第一个结束不应提前把 isBusy 置 false。
+    private var busyCount = 0 {
+        didSet { isBusy = busyCount > 0 }
+    }
+
+    /// 列表分组缓存条目；key 由数据版本与查询条件组成。
+    private struct ListGroupsCache {
+        let version: Int
+        let query: String
+        let filter: String?
+        let stations: [RadioStation]
+        let groups: StationGroups
+    }
 
     private init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -63,6 +92,7 @@ final class RadioStore: ObservableObject {
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         dbURL = base.appendingPathComponent("radio.json")
         load()
+        installWidgetFlusher()
         mergeFromCloud()
         startCloudPolling()
         Task { [weak self] in await self?.bootstrapEpgIfEmpty() }
@@ -98,19 +128,38 @@ final class RadioStore: ObservableObject {
         subs = snap.subs
         stations = snap.stations
         freshIds = Set(snap.freshIds ?? [])
-        epg = snap.epg
-        remotePrograms = snap.remotePrograms ?? [:]
         favorites = snap.favorites ?? []
+
+        // 启动迁移：滚动丢弃过期节目、清理已删订阅残留的 EPG/远程单，缩小快照与后续编码量。
+        let rawRemote = snap.remotePrograms ?? [:]
+        let prunedEPG = EPGPruner.removeOrphans(
+            EPGPruner.pruneTimeWindow(snap.epg), stations: stations)
+        let prunedRemote = EPGPruner.liveRemotePrograms(rawRemote, stations: stations)
+        epg = prunedEPG
+        remotePrograms = prunedRemote
+
         refreshLogoCache()
         rebuildSearchKeys()
         bumpStationsVersion()
+
+        // 有实际清理时防抖落盘一次（编码同时会省略绝对节目的冗余原始时间串）。
+        if prunedEPG != snap.epg || prunedRemote != rawRemote {
+            save()
+        }
     }
 
     /// 后台预取当前所有台标，并清理已不再被引用的台标缓存。
+    /// 启动、云合并、每个源刷新完成都会调用；合并到短暂停顿后只扫一次，避免多源并发时
+    /// 对数千个 URL 重复哈希/stat 与目录枚举。删源等场景延迟 1.2s 清理无副作用。
     private func refreshLogoCache() {
-        let urls = stations.map { $0.logo }
-        LogoCache.shared.prefetch(urls)
-        LogoCache.shared.sync(keeping: urls)
+        logoRefreshTask?.cancel()
+        logoRefreshTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let urls = self.stations.map { $0.logo }
+            LogoCache.shared.prefetch(urls)
+            LogoCache.shared.sync(keeping: urls)
+        }
     }
 
     private func save() {
@@ -174,6 +223,28 @@ final class RadioStore: ObservableObject {
                              epg: slimEpg, remotePrograms: slimRemote)
     }
 
+    /// 注册播放状态变更后的精简快照即时写入钩子（供 Widget 刷新中继在 reload 前调用）。
+    private func installWidgetFlusher() {
+        WidgetRefreshRelay.flushSnapshot = { [weak self] in
+            // 播放状态保存与 Widget reload 均发生在主线程；同步写出小快照后再让 Widget 拉取。
+            MainActor.assumeIsolated {
+                self?.writeWidgetSnapshotNow()
+            }
+        }
+    }
+
+    /// 立即把精简 Widget 快照写入容器与应用支持目录（仅几十 KB）。
+    /// 切台/暂停时 playback.json 先更新，若等常规防抖落盘，Widget 会因缺当前台而回退解码全量。
+    func writeWidgetSnapshotNow() {
+        let widgetSnap = makeWidgetSnapshot()
+        guard let mini = try? JSONEncoder().encode(widgetSnap) else { return }
+        let docs = PlaybackStore.containerDocs
+        let supportDir = dbURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+        try? mini.write(to: docs.appendingPathComponent("widget.json"), options: .atomic)
+        try? mini.write(to: supportDir.appendingPathComponent("widget.json"), options: .atomic)
+    }
+
     /// 重建预编译搜索字段；stations 整体替换后调用。
     private func rebuildSearchKeys() {
         searchKeys = stations.reduce(into: [:]) { dict, s in
@@ -183,7 +254,7 @@ final class RadioStore: ObservableObject {
 
     // MARK: iCloud 同步
 
-    /// 合并云端快照到本地：订阅按 URL 去重合并，收藏按 id 取并集。
+    /// 合并云端快照到本地：订阅按稳定 id（URL 兜底）与最后编辑时间合并，收藏按 id 取并集。
     private func mergeFromCloud() {
         guard let remote = cloud.pull() else {
             if !cloud.isAvailable { cloud.state = .unavailable }
@@ -263,6 +334,29 @@ final class RadioStore: ObservableObject {
         }
     }
 
+    // MARK: 节目单前台跨点刷新
+
+    private var programTimer: Timer?
+
+    /// 主窗口可见且 App 活跃时周期通知视图重算，让“正在播放/接着”在节目换档后自动更新；
+    /// 进入后台或关闭窗口即停止，避免无界面时持续唤醒。currentNext 自带边界缓存，重算开销很小。
+    func setProgramRefreshActive(_ active: Bool) {
+        if active {
+            guard programTimer == nil else { return }
+            let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.objectWillChange.send()
+                }
+            }
+            // common 模式：窗口滚动/拖拽事件追踪期间也能按时触发。
+            RunLoop.main.add(timer, forMode: .common)
+            programTimer = timer
+        } else {
+            programTimer?.invalidate()
+            programTimer = nil
+        }
+    }
+
     // MARK: 网络
 
     private func fetchText(_ urlString: String) async throws -> String {
@@ -293,7 +387,9 @@ final class RadioStore: ObservableObject {
     func refreshSub(_ sub: Subscription) async {
         guard let idx = subs.firstIndex(where: { $0.id == sub.id }) else { return }
         subs[idx].status = "loading"; subs[idx].error = ""
-        isBusy = true
+        // 并发刷新多个源时按计数维护忙状态，任一源结束不会提前隐藏整体加载指示。
+        busyCount += 1
+        defer { busyCount -= 1 }
         do {
             let text = try await fetchText(sub.url)
             let parsed = try await Task.detached {
@@ -303,19 +399,23 @@ final class RadioStore: ObservableObject {
 
             // 原位替换该源电台，避免删后追加打乱数组顺序、导致刷新间卡片跳变
             let insertAt = stations.firstIndex { $0.subId == sub.id } ?? stations.endIndex
+            // 先清掉该源上一轮的「新」标记，再并入本轮结果；多源并发刷新不再互相整集覆盖。
+            let oldFreshKeys = Set(stations.filter { $0.subId == sub.id }.map(freshKey))
+            freshIds.subtract(oldFreshKeys)
             stations.removeAll { $0.subId == sub.id }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
             rebuildSearchKeys()
             bumpStationsVersion()
-            if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
+            freshIds.formUnion(parsed.fresh)
             refreshLogoCache()
 
             let epgTarget = sub.epgUrl.isEmpty ? parsed.defaultEpg : sub.epgUrl
             if !epgTarget.isEmpty {
                 do {
                     let epgText = try await fetchText(epgTarget)
-                    let epgFresh = EPGParser.parse(text: epgText)
+                    // 大段 XMLTV/JSON 节目单解析放后台，避免刷新订阅时阻塞主线程。
+                    let epgFresh = await Task.detached { EPGParser.parse(text: epgText) }.value
                     mergeEPG(epgFresh)
                 } catch {
                     // 节目单失败不阻断电台列表
@@ -329,7 +429,6 @@ final class RadioStore: ObservableObject {
             subs[idx].error = error.localizedDescription
             lastMessage = "订阅失败：\(error.localizedDescription)"
         }
-        isBusy = false
         save()
     }
 
@@ -385,19 +484,22 @@ final class RadioStore: ObservableObject {
             if parsed.stations.isEmpty { throw RadioError.empty }
 
             let insertAt = stations.firstIndex { $0.subId == subId } ?? stations.endIndex
+            let oldFreshKeys = Set(stations.filter { $0.subId == subId }.map(freshKey))
+            freshIds.subtract(oldFreshKeys)
             stations.removeAll { $0.subId == subId }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
             rebuildSearchKeys()
             bumpStationsVersion()
-            if !parsed.fresh.isEmpty { freshIds = Set(parsed.fresh) }
+            freshIds.formUnion(parsed.fresh)
             refreshLogoCache()
 
             let epgTarget = sub.epgUrl.isEmpty ? parsed.defaultEpg : sub.epgUrl
             if !epgTarget.isEmpty {
                 do {
                     let epgText = try await fetchText(epgTarget)
-                    mergeEPG(EPGParser.parse(text: epgText))
+                    let epgFresh = await Task.detached { EPGParser.parse(text: epgText) }.value
+                    mergeEPG(epgFresh)
                 } catch {
                     // 节目单失败不阻断电台列表
                 }
@@ -419,7 +521,12 @@ final class RadioStore: ObservableObject {
 
     func removeSub(_ sub: Subscription) {
         subs.removeAll { $0.id == sub.id }
+        let removedFreshKeys = Set(stations.filter { $0.subId == sub.id }.map(freshKey))
+        freshIds.subtract(removedFreshKeys)
         stations.removeAll { $0.subId == sub.id }
+        // 同步清掉仅被该源电台引用的 EPG 与远程节目单，避免删订阅后节目数据长期残留。
+        epg = EPGPruner.removeOrphans(epg, stations: stations)
+        remotePrograms = EPGPruner.liveRemotePrograms(remotePrograms, stations: stations)
         invalidateProgramCache()
         rebuildSearchKeys()
         bumpStationsVersion()
@@ -442,6 +549,9 @@ final class RadioStore: ObservableObject {
                 urlChanged = true
             }
         }
+        // 编辑窗口保存：推进配置更新时间，供多机合并按最后编辑取舍；
+        // 注意 refreshSub 只改 status/lastRefresh，不经过这里，不会把刷新误判为编辑。
+        subs[idx].updatedAt = Date()
         let updated = subs[idx]
         save()
         if urlChanged {
@@ -450,8 +560,13 @@ final class RadioStore: ObservableObject {
     }
 
     private func mergeEPG(_ fresh: EPGStore) {
-        epg.byId.merge(fresh.byId) { _, new in new }
-        epg.byName.merge(fresh.byName) { _, new in new }
+        // 合并前清洗本次数据：丢弃过期/过远节目，并过滤掉当前没有任何电台引用的频道。
+        // 大而全的 XMLTV 源常含上千个用户未订阅的频道，若全量合并会让快照在每次刷新后重新膨胀，
+        // 直到下次启动才被清理；这里从入口就只保留能被现存台（tvgId/归一化台名）命中的部分。
+        let cleaned = EPGPruner.removeOrphans(
+            EPGPruner.pruneTimeWindow(fresh), stations: stations)
+        epg.byId.merge(cleaned.byId) { _, new in new }
+        epg.byName.merge(cleaned.byName) { _, new in new }
         invalidateProgramCache()
     }
 
@@ -476,6 +591,36 @@ final class RadioStore: ObservableObject {
         return stations.filter {
             searchKeys[$0.id]?.contains(q) ?? false
         }
+    }
+
+    /// 资料库页一次取「过滤结果 + 分组」，按数据版本/搜索词/订阅源缓存。
+    /// 音量、播放态等无关状态引发的 SwiftUI 重算会直接命中，不再重复全量过滤与分组。
+    func libraryData() -> (stations: [RadioStation], groups: StationGroups) {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        if let c = libraryViewCache,
+           c.version == stationsVersion, c.query == q, c.filter == activeFilter {
+            return (c.stations, c.groups)
+        }
+        let list = filteredStations()
+        let groups = grouped(list)
+        libraryViewCache = ListGroupsCache(
+            version: stationsVersion, query: q, filter: activeFilter,
+            stations: list, groups: groups)
+        return (list, groups)
+    }
+
+    /// 搜索页一次取「匹配结果 + 分组」，按数据版本与搜索词缓存。
+    func searchData(_ rawQuery: String) -> (stations: [RadioStation], groups: StationGroups) {
+        let q = rawQuery.trimmingCharacters(in: .whitespaces).lowercased()
+        if let c = searchViewCache, c.version == stationsVersion, c.query == q {
+            return (c.stations, c.groups)
+        }
+        let list = q.isEmpty ? [] : stations(matching: q)
+        let groups = grouped(list)
+        searchViewCache = ListGroupsCache(
+            version: stationsVersion, query: q, filter: nil,
+            stations: list, groups: groups)
+        return (list, groups)
     }
 
     func grouped(_ list: [RadioStation]) -> [(name: String, items: [RadioStation])] {
@@ -565,13 +710,17 @@ final class RadioStore: ObservableObject {
 
     // MARK: 发现页
 
+    /// 「新上线」匹配键：优先 tvgId，缺失时回退流地址；与源 JSON fresh 数组口径一致。
+    private func freshKey(_ s: RadioStation) -> String {
+        s.tvgId.isEmpty ? s.url : s.tvgId
+    }
+
     /// 发现页「新鲜上线」：优先展示源站标记为新上线的电台，不足时补其余电台。
     func latestStations(_ count: Int = 12) -> [RadioStation] {
-        func key(_ s: RadioStation) -> String { s.tvgId.isEmpty ? s.url : s.tvgId }
         var hit: [RadioStation] = []
         var rest: [RadioStation] = []
         for s in stations {
-            if freshIds.contains(key(s)) { hit.append(s) } else { rest.append(s) }
+            if freshIds.contains(freshKey(s)) { hit.append(s) } else { rest.append(s) }
         }
         if hit.count >= count { return Array(hit.prefix(count)) }
         return hit + Array(rest.prefix(count - hit.count))
@@ -622,6 +771,7 @@ final class RadioStore: ObservableObject {
         let today = Calendar.current.startOfDay(for: Date())
         if programCacheDay != today {
             programCache.removeAll()
+            nextCache.removeAll()
             programCacheDay = today
         }
         if let cached = programCache[station.id] { return cached }
@@ -635,7 +785,11 @@ final class RadioStore: ObservableObject {
     }
 
     /// stations / epg 整体变化后清空节目单解析缓存。
-    private func invalidateProgramCache() { programCache.removeAll(); discoverVersion += 1 }
+    private func invalidateProgramCache() {
+        programCache.removeAll()
+        nextCache.removeAll()
+        discoverVersion += 1
+    }
 
     /// stations 增删/替换后递增列表版本号，并清空订阅源台数统计缓存。
     private func bumpStationsVersion() {
@@ -653,6 +807,7 @@ final class RadioStore: ObservableObject {
             if remotePrograms[key] != cached.programs {
                 remotePrograms[key] = cached.programs
                 programCache.removeValue(forKey: key)
+                nextCache.removeValue(forKey: key)
                 discoverVersion += 1
             }
             return
@@ -668,9 +823,10 @@ final class RadioStore: ObservableObject {
                     self.remoteFail.removeValue(forKey: key)
                     self.remotePrograms[key] = progs
                     self.programCache.removeValue(forKey: key)
+                    self.nextCache.removeValue(forKey: key)
                     self.discoverVersion += 1
                     self.remoteInflight.remove(key)
-                    self.save()
+                    self.scheduleRemotePersist()
                 }
             } catch {
                 await MainActor.run {
@@ -684,13 +840,35 @@ final class RadioStore: ObservableObject {
 
     /// 对一批电台按需触发远程节目单拉取（仅拉有接口且未缓存的，限制首批数量避免并发过高）。
     func preloadRemoteEPG(for list: [RadioStation]) {
-        let schemed = list.filter { $0.epgSchema != nil }
-        for s in schemed.prefix(60) { ensureRemoteEPG(for: s) }
+        // 边遍历边计数，凑满首批即停，避免对全量电台做一次 filter 并分配临时数组。
+        var scheduled = 0
+        for s in list where s.epgSchema != nil {
+            ensureRemoteEPG(for: s)
+            scheduled += 1
+            if scheduled >= 60 { break }
+        }
+    }
+
+    /// 远程节目单逐台返回时合并落盘：静默窗口内的多次到达只做一次全量编码写盘。
+    /// 内存与界面在到达时已即时更新；App 退出另有 persistNowSync 兜底，延迟写不丢状态。
+    private func scheduleRemotePersist() {
+        remotePersistTask?.cancel()
+        remotePersistTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await self.persist()
+        }
     }
 
     func currentNext(for station: RadioStation) -> (cur: ProgramItem?, next: ProgramItem?) {
-        let list = programs(for: station)
         let now = Date()
+        // 在当前档结束 / 下一档开始之前，结论不会变化，直接复用，避免卡片每次 body 重算都线性扫描。
+        if let cached = nextCache[station.id],
+           let boundary = cached.boundary, now < boundary {
+            return (cached.cur, cached.next)
+        }
+
+        let list = programs(for: station)
         var cur: ProgramItem?
         var next: ProgramItem?
         for p in list {
@@ -700,6 +878,14 @@ final class RadioStore: ObservableObject {
                 next = p
             }
         }
+
+        // 仅缓存有节目的台；无当前/未来节目的台结果很便宜（节目数组本身已缓存），避免字典膨胀。
+        if cur != nil || next != nil {
+            let boundary = cur?.stop ?? next?.start
+            nextCache[station.id] = NextCacheEntry(boundary: boundary, cur: cur, next: next)
+        } else {
+            nextCache.removeValue(forKey: station.id)
+        }
         return (cur, next)
     }
 
@@ -708,6 +894,10 @@ final class RadioStore: ObservableObject {
     }
 }
 
+/// .bak 备份与 Widget 容器全量副本的最小复制间隔：二者都只是兜底，无需每次落盘都复制十几 MB。
+private let snapshotBackupInterval: TimeInterval = 6 * 3600
+private let containerFullSyncInterval: TimeInterval = 6 * 3600
+
 /// 非 MainActor 隔离的落盘函数，供后台 detached 任务直接编码写盘，避免主线程阻塞。
 private func writeSnapshotsToDisk(_ snap: RadioSnapshot, _ widget: RadioSnapshot, mainURL: URL, docs: URL) {
     let fm = FileManager.default
@@ -715,15 +905,39 @@ private func writeSnapshotsToDisk(_ snap: RadioSnapshot, _ widget: RadioSnapshot
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: atomic ? .atomic : [])
     }
+    func modificationDate(_ url: URL) -> Date? {
+        (try? fm.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
+    }
+
     if let full = try? JSONEncoder().encode(snap) {
-        // 写新主快照前，把现有完好的主快照留一份 .bak 备份，供下次启动损坏时兜底恢复。
-        let backupURL = mainURL.deletingLastPathComponent().appendingPathComponent("radio.json.bak")
-        if fm.fileExists(atPath: mainURL.path) {
+        let supportDir = mainURL.deletingLastPathComponent()
+        let backupURL = supportDir.appendingPathComponent("radio.json.bak")
+
+        // 覆盖主快照前按间隔留一份 .bak；主文件走原子写，本身已能避免写一半被截断。
+        let shouldBackup: Bool = {
+            guard fm.fileExists(atPath: mainURL.path) else { return false }
+            guard let backupDate = modificationDate(backupURL) else { return true }
+            return Date().timeIntervalSince(backupDate) >= snapshotBackupInterval
+        }()
+        if shouldBackup {
             try? fm.removeItem(at: backupURL)
             try? fm.copyItem(at: mainURL, to: backupURL)
         }
+
         write(full, mainURL, atomic: true)
-        write(full, docs.appendingPathComponent("radio.json"), atomic: true)
+
+        // 容器全量 radio.json 仅作 Widget 极端兜底，按间隔把刚写好的主快照复制过去；
+        // Widget 日常只读几十 KB 的 widget.json（切台时还会即时刷新），不必每次多写一份全量。
+        let containerFullURL = docs.appendingPathComponent("radio.json")
+        let shouldSyncContainer: Bool = {
+            guard let containerDate = modificationDate(containerFullURL) else { return true }
+            return Date().timeIntervalSince(containerDate) >= containerFullSyncInterval
+        }()
+        if shouldSyncContainer {
+            try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
+            try? fm.removeItem(at: containerFullURL)
+            try? fm.copyItem(at: mainURL, to: containerFullURL)
+        }
     }
     if let mini = try? JSONEncoder().encode(widget) {
         let widgetName = "widget.json"
@@ -744,5 +958,59 @@ enum RadioError: LocalizedError {
         case .decode: return "内容无法识别"
         case .empty: return "未能从链接解析出电台"
         }
+    }
+}
+
+/// 分组后的电台列表（组名 + 组内电台），供列表/网格视图直接渲染。
+typealias StationGroups = [(name: String, items: [RadioStation])]
+
+/// 节目单存储治理：滚动清理过期绝对时间节目、删除订阅后清理无主 EPG 与远程单。
+enum EPGPruner {
+    /// 未来保留天数（今天之外）；源通常只给今明两天，这里留足余量。
+    private static let futureDays = 3
+
+    /// 按时间窗裁剪：删除完全在今天零点前结束的旧档（跨夜延续到今天的保留），
+    /// 以及超出未来窗口的节目；每日 HH:mm 模板与无法判定时间的条目保留。
+    static func pruneTimeWindow(_ epg: EPGStore, now: Date = Date(),
+                                calendar: Calendar = .current) -> EPGStore {
+        let startOfToday = calendar.startOfDay(for: now)
+        let horizon = calendar.date(byAdding: .day, value: futureDays + 1, to: startOfToday)
+            ?? startOfToday
+
+        func filterPrograms(_ items: [ProgramItem]) -> [ProgramItem] {
+            items.filter { p in
+                // 日表模板跨天复用，其 start/stop 只是某次解析挂载的日期，不能据此删除。
+                if ProgramTimeFormat.isDailyTimeOnly(p.startRaw)
+                    || ProgramTimeFormat.isDailyTimeOnly(p.stopRaw) {
+                    return true
+                }
+                let begin = p.start ?? p.stop
+                let end = p.stop ?? p.start
+                guard let begin, let end else { return true }  // 缺时间信息，保守保留
+                if end <= startOfToday { return false }        // 昨天及更早前已结束
+                if begin >= horizon { return false }           // 过远的未来档
+                return true
+            }
+        }
+
+        let byId = epg.byId.mapValues(filterPrograms).filter { !$0.value.isEmpty }
+        let byName = epg.byName.mapValues(filterPrograms).filter { !$0.value.isEmpty }
+        return EPGStore(byId: byId, byName: byName)
+    }
+
+    /// 删除不再被任何现存电台引用的 EPG 频道（按 tvgId 与归一化台名）。
+    static func removeOrphans(_ epg: EPGStore, stations: [RadioStation]) -> EPGStore {
+        let liveIds = Set(stations.compactMap { $0.tvgId.isEmpty ? nil : $0.tvgId })
+        let liveNames = Set(stations.map { EPGParser.normalizeName($0.name) })
+        let byId = epg.byId.filter { liveIds.contains($0.key) }
+        let byName = epg.byName.filter { liveNames.contains($0.key) }
+        return EPGStore(byId: byId, byName: byName)
+    }
+
+    /// 删除已不存在电台对应的远程节目单缓存。
+    static func liveRemotePrograms(_ remote: [String: [ProgramItem]],
+                                   stations: [RadioStation]) -> [String: [ProgramItem]] {
+        let liveIds = Set(stations.map(\.id))
+        return remote.filter { liveIds.contains($0.key) }
     }
 }

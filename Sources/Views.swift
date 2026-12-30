@@ -40,12 +40,9 @@ struct RootView: View {
 
     private var currentTab: SidebarTab { selected ?? .broadcast }
 
-    private var visibleStations: [RadioStation] {
-        if isSearching { return store.stations(matching: trimmedSearch) }
-        switch currentTab {
-        case .discover, .broadcast: return store.stations
-        case .library: return store.filteredStations()
-        }
+    /// 搜索结果（匹配 + 分组），Store 内按版本与关键词缓存；非搜索页由各 Tab 自行取数。
+    private var searchResult: (stations: [RadioStation], groups: StationGroups) {
+        store.searchData(trimmedSearch)
     }
 
     private var listTitle: String {
@@ -79,10 +76,11 @@ struct RootView: View {
     @ViewBuilder
     private var detailView: some View {
         if isSearching {
-            StationListView(stations: visibleStations)
+            let result = searchResult
+            StationListView(groups: result.groups)
                 .navigationTitle("")
                 .overlay {
-                    if visibleStations.isEmpty {
+                    if result.stations.isEmpty {
                         ContentUnavailableView {
                             Label("没有匹配的电台", systemImage: "dot.radiowaves.left.and.right")
                         } description: {
@@ -354,14 +352,13 @@ struct BrandIcon: View {
 // MARK: - 通用电台列表
 
 struct StationListView: View {
-    @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
-    let stations: [RadioStation]
+    let groups: StationGroups
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(store.grouped(stations), id: \.name) { group in
+                ForEach(groups, id: \.name) { group in
                     VStack(alignment: .leading, spacing: 6) {
                         Text("\(group.name) · \(group.items.count)")
                             .font(.subheadline).fontWeight(.semibold)
@@ -715,14 +712,10 @@ struct StationGridCard: View {
 
 /// 资料库分组画廊：按地区分组，每组标题 + 一行横向可滑动卡片。
 struct StationGridView: View {
-    let stations: [RadioStation]
+    /// 已按订阅源过滤并分组好的数据（Store 缓存），避免音量变化时重复分组。
+    let groups: StationGroups
 
-    @EnvironmentObject private var store: RadioStore
     @EnvironmentObject private var player: PlayerManager
-
-    private var groups: [(name: String, items: [RadioStation])] {
-        store.grouped(stations)
-    }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 30) {
@@ -752,7 +745,7 @@ struct RadioTabView: View {
     @State private var selected: String = ""
 
     var body: some View {
-        let list = store.filteredStations()
+        let data = store.libraryData()
         PanelScaffold {
             headerRow
             if store.stations.isEmpty {
@@ -762,14 +755,14 @@ struct RadioTabView: View {
                     message: "通过电台列表链接订阅，支持 M3U、PLS、XSPF、ASX 或 JSON，节目单可使用 XMLTV 或 JSON 格式。",
                     footnote: "在设置里添加订阅源或导入本地列表。"
                 )
-            } else if list.isEmpty {
+            } else if data.stations.isEmpty {
                 PanelEmptyState(
                     icon: "dot.radiowaves.left.and.right",
                     title: "暂无可显示的电台",
                     message: "当前订阅源中没有可显示的电台，可在设置中刷新订阅列表。"
                 )
             } else {
-                StationGridView(stations: list)
+                StationGridView(groups: data.groups)
             }
         }
         .onAppear {

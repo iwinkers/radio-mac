@@ -59,8 +59,9 @@ enum TimeParse {
                 return t.count == 13 ? Date(timeIntervalSince1970: Double(n) / 1000)
                                     : Date(timeIntervalSince1970: Double(n))
             }
-            if t.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(t) }
-            if t.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(t, base: base) }
+            let whole = NSRange(t.startIndex..., in: t)
+            if xmltvRegex.firstMatch(in: t, range: whole) != nil { return xmltvDate(t) }
+            if hmRegex.firstMatch(in: t, range: whole) != nil { return hmDate(t, base: base) }
             return iso.date(from: t)
         }
         return (resolve(startRaw), resolve(stopRaw))
@@ -71,12 +72,21 @@ enum TimeParse {
 
 enum ListParser {
 
+    // 格式嗅探正则静态复用，避免每次解析订阅都重新编译。
+    private static let plsSniffRegex = try! NSRegularExpression(pattern: #"^\[playlist\]"#)
+    private static let xspfSniffRegex = try! NSRegularExpression(pattern: #"^\s*<\s*playlist\b"#)
+    private static let asxSniffRegex = try! NSRegularExpression(pattern: #"^\s*<\s*(asx|entry)\b"#)
+
+    private static func matches(_ regex: NSRegularExpression, _ text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     static func parse(text: String, url: String, subId: String) -> (stations: [RadioStation], defaultEpg: String, fresh: [String]) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let fmt: String
-        if trimmed.range(of: #"^\[playlist\]"#, options: .regularExpression) != nil { fmt = "pls" }
-        else if trimmed.range(of: #"^\s*<\s*playlist\b"#, options: .regularExpression) != nil { fmt = "xspf" }
-        else if trimmed.range(of: #"^\s*<\s*(asx|entry)\b"#, options: .regularExpression) != nil { fmt = "asx" }
+        if matches(plsSniffRegex, trimmed) { fmt = "pls" }
+        else if matches(xspfSniffRegex, trimmed) { fmt = "xspf" }
+        else if matches(asxSniffRegex, trimmed) { fmt = "asx" }
         else if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") { fmt = "json" }
         else if trimmed.contains("#EXTM3U") || trimmed.contains("#EXTINF") { fmt = "m3u" }
         else if url.lowercased().hasSuffix(".pls") { fmt = "pls" }
@@ -95,6 +105,8 @@ enum ListParser {
 
     // --- M3U ---
     private static let attrRegex = try! NSRegularExpression(pattern: #"([a-zA-Z0-9_-]+)="([^"]*)""#)
+    /// PLS 行：键名 + 序号 + 值，如 File1=http://…
+    private static let plsLineRegex = try! NSRegularExpression(pattern: #"^(\w+)(\d+)=(.*)$"#)
 
     static func extinfAttrs(_ line: String) -> [String: String] {
         var out: [String: String] = [:]
@@ -159,11 +171,10 @@ enum ListParser {
     // --- PLS ---
     private static func parsePLS(_ text: String, subId: String) -> ([RadioStation], String, [String]) {
         var map: [String: [String: String]] = [:]
-        let re = try! NSRegularExpression(pattern: #"^(\w+)(\d+)=(.*)$"#)
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             let range = NSRange(line.startIndex..., in: line)
-            guard let m = re.firstMatch(in: line, range: range) else { continue }
+            guard let m = plsLineRegex.firstMatch(in: line, range: range) else { continue }
             let k = String(line[Range(m.range(at: 1), in: line)!]).lowercased()
             let n = String(line[Range(m.range(at: 2), in: line)!])
             let v = String(line[Range(m.range(at: 3), in: line)!])

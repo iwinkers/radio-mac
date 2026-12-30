@@ -29,18 +29,34 @@ enum WidgetTimeParse {
         let s = raw.trimmingCharacters(in: .whitespaces)
         let range = NSRange(s.startIndex..., in: s)
         guard let m = hmRegex.firstMatch(in: s, range: range) else { return nil }
-        func group(_ i: Int) -> Int { Int(s[Range(m.range(at: i), in: s)!]) ?? 0 }
-        var d = Calendar.current.dateComponents([.year,.month,.day], from: base)
-        d.hour = group(1); d.minute = group(2); d.second = 0
-        return Calendar.current.date(from: d)
+        func group(_ i: Int) -> Int {
+            guard m.range(at: i).location != NSNotFound,
+                  let r = Range(m.range(at: i), in: s) else { return 0 }
+            return Int(s[r]) ?? 0
+        }
+        let cal = Calendar.current
+        let hour = group(1), minute = group(2)
+        // 与主 App 同口径：日表用 24:00 表示当天收尾，归一到次日 00:00。
+        if hour == 24 && minute == 0 {
+            return cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: base))
+        }
+        var d = cal.dateComponents([.year,.month,.day], from: base)
+        d.hour = hour; d.minute = minute; d.second = 0
+        return cal.date(from: d)
     }
 
     static func date(startRaw: String?, stopRaw: String?, base: Date) -> (Date?, Date?) {
         func resolve(_ raw: String?) -> Date? {
             guard let raw, !raw.isEmpty else { return nil }
-            if raw.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(raw) }
-            if raw.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(raw, base: base) }
-            return iso.date(from: raw)
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            // epoch 秒（10 位）/毫秒（13 位），与主 App 解析顺序一致。
+            if let n = Int64(t), t.count == 10 || t.count == 13 {
+                return t.count == 13 ? Date(timeIntervalSince1970: Double(n) / 1000)
+                                    : Date(timeIntervalSince1970: Double(n))
+            }
+            if t.range(of: #"^\d{8}"#, options: .regularExpression) != nil { return xmltvDate(t) }
+            if t.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(t, base: base) }
+            return iso.date(from: t)
         }
         return (resolve(startRaw), resolve(stopRaw))
     }
@@ -58,6 +74,9 @@ struct WidgetData {
     /// 全量快照 radio.json 兜底：切台/起播后精简快照尚未补进新台时，从这里补台，避免当前台落空成空态。
     let full: RadioSnapshot?
     let playback: PlaybackState?
+    /// 节目/定时计算所依据的时间。生成未来时间线条目时设为该条目日期，
+    /// 使系统在节目边界渲染对应条目时“正在播放/接着”与倒计时正确，而不是都按拉取当下计算。
+    var referenceDate: Date = Date()
 
     static func load() -> WidgetData {
         let fm = FileManager.default
@@ -129,16 +148,16 @@ struct WidgetData {
 
     var isPlaying: Bool { playback?.isPlaying ?? false }
 
-    /// 睡眠定时是否仍在进行（截止时间晚于当前）。
+    /// 睡眠定时是否仍在进行（截止时间晚于参考时间）。
     var timerActive: Bool {
         guard let d = playback?.timerDeadline else { return false }
-        return d > Date().timeIntervalSince1970
+        return d > referenceDate.timeIntervalSince1970
     }
 
-    /// 定时剩余 mm:ss
+    /// 定时剩余 mm:ss（按时间线条目参考时间计算）。
     var timerRemainingText: String {
         guard timerActive, let d = playback?.timerDeadline else { return "" }
-        let sec = max(0, Int(d - Date().timeIntervalSince1970))
+        let sec = max(0, Int(d - referenceDate.timeIntervalSince1970))
         let m = sec / 60, s = sec % 60
         return String(format: "%d:%02d", m, s)
     }
@@ -159,7 +178,7 @@ struct WidgetData {
         // 台对象来自精简快照还是全量兜底，就用对应那份的节目单库；精简缺台时走全量。
         let snap = (snapshot?.stations.contains { $0.id == station.id } == true) ? snapshot : full
         guard let snap else { return [] }
-        let base = Date()
+        let base = referenceDate
         func resolve(_ programs: [ProgramItem]) -> [ProgramItem] {
             programs.map { p in
                 let (sd, ed) = WidgetTimeParse.date(startRaw: p.startRaw, stopRaw: p.stopRaw, base: base)
@@ -177,7 +196,7 @@ struct WidgetData {
 
     func currentNext(for station: RadioStation) -> (cur: ProgramItem?, next: ProgramItem?) {
         let list = programs(for: station)
-        let now = Date()
+        let now = referenceDate
         var cur: ProgramItem?
         var next: ProgramItem?
         for p in list {

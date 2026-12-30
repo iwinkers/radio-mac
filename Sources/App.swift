@@ -4,7 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.16.29"
+    private let appVersion = "1.16.30"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -57,6 +57,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                object: nil, queue: .main) { [weak self] note in
             guard let w = note.object as? NSWindow, w === self?.mainWindow else { return }
             self?.saveMainWindowFrame()
+            // 窗口关闭后停止节目跨点轮询，菜单栏常驻但无界面时不产生周期性唤醒。
+            // 通知在主队列回调；RadioStore 为 MainActor 隔离，此处同步跳转。
+            MainActor.assumeIsolated {
+                RadioStore.shared.setProgramRefreshActive(false)
+            }
         }
 
         if Updater.shared.autoUpdate {
@@ -74,11 +79,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 回到前台时以 AVPlayer 真实状态校正快照，避免后台挂起/中断后 Widget 图标脱节。
     func applicationDidBecomeActive(_ notification: Notification) {
         PlayerManager.shared.syncWithActualState()
+        // 窗口可见时恢复节目跨点轮询，并立即重算一次（停留在后台期间可能已换档）。
+        if mainWindow?.isVisible == true {
+            let store = RadioStore.shared
+            store.setProgramRefreshActive(true)
+            store.objectWillChange.send()
+        }
+    }
+
+    /// 退到后台后停止节目轮询，避免无可见界面时周期性唤醒。
+    func applicationDidResignActive(_ notification: Notification) {
+        RadioStore.shared.setProgramRefreshActive(false)
     }
 
     /// 退出前主动落盘一次
     func applicationWillTerminate(_ notification: Notification) {
         saveMainWindowFrame()
+        PlayerManager.shared.flushVolume()
+        RadioStore.shared.setProgramRefreshActive(false)
         RadioStore.shared.persistNowSync()
         SleepTimer.shared.cancel()
     }
@@ -140,15 +158,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showMainWindow() {
         applyDockPreference()
         NSApp.activate(ignoringOtherApps: true)
-        guard let window = mainWindow else {
+        if let window = mainWindow {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+        } else {
             buildMainWindow()
-            return
         }
-        if window.isMiniaturized {
-            window.deminiaturize(nil)
+        // 从菜单栏/Dock 重新唤回（App 可能一直处于 active，不会重发 becomeActive），在此恢复轮询。
+        // 本方法由菜单栏/Dock 事件在主线程调用，同步进入 MainActor 访问 RadioStore。
+        MainActor.assumeIsolated {
+            let store = RadioStore.shared
+            store.setProgramRefreshActive(true)
+            store.objectWillChange.send()
         }
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
     }
 
     /// 点程序坞图标且当前无可见窗口时，把主窗口唤回（关红叉后点 Dock 也能重开）。

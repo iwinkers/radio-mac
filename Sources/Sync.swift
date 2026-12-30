@@ -97,28 +97,86 @@ final class CloudSync: ObservableObject {
         return m
     }
 
-    // MARK: 合并（本地为基准，取并集；订阅按 URL 去重）
+    // MARK: 合并（本地为基准取并集；订阅以稳定 id 为主键，URL 仅作历史重复的兜底归并）
+
+    /// 订阅 URL 的轻量归一化（仅去首尾空白）；不裁剪 query，避免破坏带签名参数的源地址。
+    private static func identityURL(_ url: String) -> String {
+        url.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 配置最后变更时间：新版用 updatedAt，历史数据回退到 addedAt。
+    private static func configTime(_ s: Subscription) -> Date {
+        s.updatedAt ?? s.addedAt
+    }
 
     static func merge(localSubs: [Subscription], remote: [Subscription]) -> [Subscription] {
-        var byURL: [String: Subscription] = [:]
-        var order: [String] = []
+        var result: [Subscription] = []
+        var idIndex: [String: Int] = [:]
+        var urlIndex: [String: Int] = [:]
 
-        func absorb(_ sub: Subscription) {
-            let key = sub.url
-            if let existing = byURL[key] {
-                // 保留更完整的名称与节目单地址，状态类临时字段不参与合并
-                var merged = existing
-                if existing.name.isEmpty { merged.name = sub.name }
-                if existing.epgUrl.isEmpty { merged.epgUrl = sub.epgUrl }
-                byURL[key] = merged
-            } else {
-                byURL[key] = sub
-                order.append(key)
-            }
+        func indexURL(_ s: Subscription, at i: Int) {
+            let key = identityURL(s.url)
+            if !key.isEmpty { urlIndex[key] = i }
         }
+
+        func absorb(_ incoming: Subscription) {
+            let urlKey = identityURL(incoming.url)
+            // 主键是稳定 id（编辑地址/改名后不变）；URL 仅用于归并“id 不同但同源”的历史重复项。
+            var idx = idIndex[incoming.id]
+            if idx == nil, !urlKey.isEmpty { idx = urlIndex[urlKey] }
+
+            guard let i = idx else {
+                let pos = result.count
+                result.append(incoming)
+                idIndex[incoming.id] = pos
+                indexURL(incoming, at: pos)
+                return
+            }
+
+            // 命中同一条：保留在列项（本地先入列）的 id 与 status/error/lastRefresh 等运行时状态，
+            // 只合并需要跨机同步的配置字段，避免本机刷新状态被云端临时值覆盖。
+            var current = result[i]
+            let incomingWins = configTime(incoming) > configTime(current)
+
+            // 名称：取较新者；较新为空时回退另一条（编辑保存不允许把名称清空）。
+            let newerName = incomingWins ? incoming.name : current.name
+            let olderName = incomingWins ? current.name : incoming.name
+            current.name = newerName.isEmpty ? olderName : newerName
+
+            // 订阅地址：取较新者；空地址回退另一条（正常编辑不会写入空地址）。
+            let newerURL = incomingWins ? incoming.url : current.url
+            let olderURL = incomingWins ? current.url : incoming.url
+            current.url = identityURL(newerURL).isEmpty ? olderURL : newerURL
+
+            // EPG 地址：较新值非空直接采用；为空时，若较新方是“经过编辑保存”的记录，
+            // 视为用户主动清空并尊重；否则（历史数据/从未设置）用另一条非空值补上，保留旧的互补行为。
+            let newerEPG = incomingWins ? incoming.epgUrl : current.epgUrl
+            let olderEPG = incomingWins ? current.epgUrl : incoming.epgUrl
+            let newerEdited = (incomingWins ? incoming.updatedAt : current.updatedAt) != nil
+            if !newerEPG.isEmpty {
+                current.epgUrl = newerEPG
+            } else if newerEdited {
+                current.epgUrl = ""
+            } else {
+                current.epgUrl = olderEPG
+            }
+
+            // 时间元数据：创建时间取最早；编辑时间取真实编辑的最大值（不把 addedAt 提升为 updatedAt）。
+            current.addedAt = min(current.addedAt, incoming.addedAt)
+            current.updatedAt = [current.updatedAt, incoming.updatedAt]
+                .compactMap { $0 }.max()
+
+            result[i] = current
+            // 被归并的 id（含 URL 兜底时的远端旧 id）都指向同一位置，防止后续记录重复入列。
+            idIndex[current.id] = i
+            idIndex[incoming.id] = i
+            indexURL(current, at: i)
+            if !urlKey.isEmpty { urlIndex[urlKey] = i }
+        }
+
         localSubs.forEach(absorb)
         remote.forEach(absorb)
-        return order.compactMap { byURL[$0] }
+        return result
     }
 
     /// 收藏按 id 取并集，本地顺序在前，远端补本地没有的收藏。

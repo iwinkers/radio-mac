@@ -15,6 +15,8 @@ struct PlaybackState: Codable, Sendable {
     var accentHex: String?
     /// 睡眠定时截止时间戳（epoch 秒）；缺失表示未开启。
     var timerDeadline: Double?
+    /// 音量 0...1；旧版本缺失时由播放器回退默认值。
+    var volume: Double?
 }
 
 enum PlaybackStore {
@@ -58,7 +60,8 @@ enum PlaybackStore {
         let state = PlaybackState(currentId: currentId, isPlaying: false,
                                   recentIds: existing.recentIds, playCounts: existing.playCounts,
                                   accentHex: existing.accentHex,
-                                  timerDeadline: existing.timerDeadline)
+                                  timerDeadline: existing.timerDeadline,
+                                  volume: existing.volume)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
@@ -66,7 +69,7 @@ enum PlaybackStore {
             try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
             try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
             syncSnapshotToContainer()
-            WidgetCenter.shared.reloadAllTimelines()
+            WidgetRefreshRelay.reload()
         }
     }
 
@@ -98,7 +101,8 @@ enum PlaybackStore {
             recentIds: recentIds ?? existing.recentIds,
             playCounts: playCounts ?? existing.playCounts,
             accentHex: accentHex ?? existing.accentHex,
-            timerDeadline: existing.timerDeadline)
+            timerDeadline: existing.timerDeadline,
+            volume: existing.volume)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
@@ -106,7 +110,7 @@ enum PlaybackStore {
         if Bundle.main.bundleIdentifier != widgetBundleID {
             try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
             try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
-            WidgetCenter.shared.reloadAllTimelines()
+            WidgetRefreshRelay.reload()
         }
     }
 
@@ -117,15 +121,31 @@ enum PlaybackStore {
             currentId: existing.currentId, isPlaying: existing.isPlaying,
             recentIds: existing.recentIds, playCounts: existing.playCounts,
             accentHex: existing.accentHex,
-            timerDeadline: deadline)
+            timerDeadline: deadline,
+            volume: existing.volume)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: .atomic)
         if Bundle.main.bundleIdentifier != widgetBundleID {
             try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
             try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
-            WidgetCenter.shared.reloadAllTimelines()
+            WidgetRefreshRelay.reload()
         }
+    }
+
+    /// 音量拖动尾部落盘：只更新缓存与主状态文件。
+    /// Widget 不展示音量，因此不同步容器副本、不触发时间线刷新，避免拖动滑杆时反复唤醒组件。
+    static func saveVolume(_ volume: Float) {
+        let existing = load()
+        let state = PlaybackState(
+            currentId: existing.currentId, isPlaying: existing.isPlaying,
+            recentIds: existing.recentIds, playCounts: existing.playCounts,
+            accentHex: existing.accentHex,
+            timerDeadline: existing.timerDeadline,
+            volume: Double(volume))
+        cached = state
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        try? data.write(to: fileURL, options: .atomic)
     }
 
     /// 从台标图提取有代表性的彩色（过滤白底与灰黑），返回 #RRGGBB；提取不到时返回 nil。
@@ -155,5 +175,29 @@ enum PlaybackStore {
         }
         guard n > 0 else { return nil }
         return String(format: "#%02X%02X%02X", rSum / n, gSum / n, bSum / n)
+    }
+}
+
+/// Widget 刷新中继：主 App 在播放状态落盘后、reload 时间线前，
+/// 同步写出最新精简快照，让 Widget 直接命中当前/最近台，避免回退解码 13MB 全量 radio.json。
+/// Widget 扩展进程不注入 flushSnapshot（为 nil），仅主 App 调用 reload。
+enum WidgetRefreshRelay {
+    /// 由 RadioStore 在主线程注入；仅在主线程调用。
+    static var flushSnapshot: (() -> Void)?
+
+    /// 合并窗口内尚未执行的刷新任务。
+    private static var pending: DispatchWorkItem?
+    private static let coalesceInterval: TimeInterval = 0.35
+
+    /// 短时间内的多次请求（起播落盘后台标主色回填、连续切台、状态校正）合并为一次：
+    /// 停顿后先写最新精简快照再 reload，减少 Widget 进程被反复唤醒与重复编码。
+    static func reload() {
+        pending?.cancel()
+        let work = DispatchWorkItem {
+            flushSnapshot?()
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + coalesceInterval, execute: work)
     }
 }
