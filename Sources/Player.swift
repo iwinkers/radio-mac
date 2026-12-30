@@ -136,6 +136,11 @@ final class PlayerManager: ObservableObject {
                     }
                 } else {
                     self.error = nil
+                    // 新播放项成功就绪后恢复自动重试预算：否则一次卡顿重试后 retryCount 永久为 1，
+                    // 长时间收听中再次断流将无法自愈。
+                    if item.status == .readyToPlay, self.retryCount != 0 {
+                        self.retryCount = 0
+                    }
                 }
             }
         }

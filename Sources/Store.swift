@@ -68,6 +68,10 @@ final class RadioStore: ObservableObject {
     private var remotePersistTask: Task<Void, Never>?
     /// 预编译的小写搜索字段（按 station.id），避免每次按键重复拼接转小写。
     private var searchKeys: [String: String] = [:]
+    /// id → 电台索引，与 searchKeys 在同一次遍历中重建；广播页按 id 列表映射时不再反复全量建表。
+    private var stationIndex: [String: RadioStation] = [:]
+    /// 「新鲜上线」结果缓存：随 stationsVersion 与请求条数失效。
+    private var latestCache: (version: Int, count: Int, items: [RadioStation])?
     /// 资料库「过滤 + 分组」结果缓存：音量/播放态变化引发的 body 重算直接命中，不再扫全量电台。
     private var libraryViewCache: ListGroupsCache?
     /// 搜索「匹配 + 分组」结果缓存（单搜索词单槽）。
@@ -252,9 +256,16 @@ final class RadioStore: ObservableObject {
 
     /// 重建预编译搜索字段；stations 整体替换后调用。
     private func rebuildSearchKeys() {
-        searchKeys = stations.reduce(into: [:]) { dict, s in
-            dict[s.id] = (s.name + " " + s.group + " " + s.tags).lowercased()
+        var keys: [String: String] = [:]
+        var index: [String: RadioStation] = [:]
+        keys.reserveCapacity(stations.count)
+        index.reserveCapacity(stations.count)
+        for s in stations {
+            keys[s.id] = (s.name + " " + s.group + " " + s.tags).lowercased()
+            index[s.id] = s
         }
+        searchKeys = keys
+        stationIndex = index
     }
 
     // MARK: iCloud 同步
@@ -266,10 +277,16 @@ final class RadioStore: ObservableObject {
             return
         }
         remoteMtime = cloud.remoteModificationDate()
-        subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
+        let mergedSubs = CloudSync.merge(localSubs: subs, remote: remote.subs)
         let favMerge = CloudSync.mergeFavorites(
             local: favorites, localTime: favoritesUpdatedAt,
             remote: remote.favorites, remoteTime: remote.favoritesUpdatedAt)
+        // 云端文件可能只是被其他设备以相同内容重写（mtime 变了但合并结果不变）。
+        // 无实际差异时跳过全量落盘与台标扫描，避免启动/回前台做无用的数 MB 编码和数千次 URL 规范化。
+        guard mergedSubs != subs
+                || favMerge.ids != favorites
+                || favMerge.updatedAt != favoritesUpdatedAt else { return }
+        subs = mergedSubs
         favorites = favMerge.ids
         favoritesUpdatedAt = favMerge.updatedAt
         refreshLogoCache()
@@ -415,13 +432,14 @@ final class RadioStore: ObservableObject {
             let insertAt = stations.firstIndex { $0.subId == sub.id } ?? stations.endIndex
             // 先清掉该源上一轮的「新」标记，再并入本轮结果；多源并发刷新不再互相整集覆盖。
             let oldFreshKeys = Set(stations.filter { $0.subId == sub.id }.map(freshKey))
+            // freshIds 在版本号递增前完成替换，依赖 stationsVersion 的「新鲜上线」缓存才不会读到中间态。
             freshIds.subtract(oldFreshKeys)
+            freshIds.formUnion(parsed.fresh)
             stations.removeAll { $0.subId == sub.id }
             stations.insert(contentsOf: parsed.stations, at: insertAt)
             invalidateProgramCache()
             rebuildSearchKeys()
             bumpStationsVersion()
-            freshIds.formUnion(parsed.fresh)
             refreshLogoCache()
 
             let epgTarget = sub.epgUrl.isEmpty ? parsed.defaultEpg : sub.epgUrl
@@ -666,11 +684,9 @@ final class RadioStore: ObservableObject {
 
     // MARK: 广播页（最近 / 经常收听）
 
-    /// 按 id 顺序映射到当前电台，过滤已不在列表中的台。
+    /// 按 id 顺序映射到当前电台，过滤已不在列表中的台；直接命中随 stations 重建的索引。
     private func stations(by ids: [String]) -> [RadioStation] {
-        var map: [String: RadioStation] = [:]
-        for s in stations { map[s.id] = s }
-        return ids.compactMap { map[$0] }
+        ids.compactMap { stationIndex[$0] }
     }
 
     /// 广播页「最近收听」：按最近收听顺序。
@@ -733,14 +749,26 @@ final class RadioStore: ObservableObject {
     }
 
     /// 发现页「新鲜上线」：优先展示源站标记为新上线的电台，不足时补其余电台。
+    /// 结果按 stationsVersion 缓存；注意 freshIds 的增删必须在 bumpStationsVersion() 之前完成，
+    /// 保证版本号递增后缓存重建读到的是最终新鲜集合。
     func latestStations(_ count: Int = 12) -> [RadioStation] {
+        if let c = latestCache, c.version == stationsVersion, c.count == count {
+            return c.items
+        }
         var hit: [RadioStation] = []
         var rest: [RadioStation] = []
+        hit.reserveCapacity(count)
         for s in stations {
             if freshIds.contains(freshKey(s)) { hit.append(s) } else { rest.append(s) }
         }
-        if hit.count >= count { return Array(hit.prefix(count)) }
-        return hit + Array(rest.prefix(count - hit.count))
+        let result: [RadioStation]
+        if hit.count >= count {
+            result = Array(hit.prefix(count))
+        } else {
+            result = hit + Array(rest.prefix(count - hit.count))
+        }
+        latestCache = (stationsVersion, count, result)
+        return result
     }
 
     /// 发现页每个分段最多展示的电台数。

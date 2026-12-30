@@ -144,15 +144,16 @@ final class Updater {
     /// 候选下载源：实测本机网络直连 GitHub 附件域名（github.com / objects.githubusercontent.com）
     /// 受限连不通，故加速镜像优先、直连仅作最后兜底。镜像给更长下载窗口；直连兜底超时缩短，
     /// 避免卡在不通的直连源上空转。
-    private func downloadCandidates(for url: URL) -> [(url: URL, timeout: TimeInterval)] {
+    /// 候选源的 request 超时（两次数据到达之间的最大等待）；镜像稍宽，直连兜底更短以快速切换。
+    private func downloadCandidates(for url: URL) -> [(url: URL, idleTimeout: TimeInterval)] {
         let raw = url.absoluteString
         var list: [(URL, TimeInterval)] = []
         for prefix in ["https://gh-proxy.com/", "https://ghproxy.net/"] {
             if let mirror = URL(string: prefix + raw) {
-                list.append((mirror, 25))
+                list.append((mirror, 30))
             }
         }
-        list.append((url, 12))
+        list.append((url, 15))
         return list
     }
 
@@ -176,7 +177,7 @@ final class Updater {
                         }
                     }
                 }
-                try await delegate.download(candidate.url, timeout: candidate.timeout)
+                try await delegate.download(candidate.url, requestTimeout: candidate.idleTimeout)
                 let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
                 let size = attrs?[.size] as? Int ?? 0
                 guard size > 0 else { throw UpdateError.network }
@@ -463,11 +464,13 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
         self.onProgress = onProgress
     }
 
-    func download(_ url: URL, timeout: TimeInterval) async throws {
+    func download(_ url: URL, requestTimeout: TimeInterval, resourceTimeout: TimeInterval = 600) async throws {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = timeout
-        // 整体资源超时：整段下载最长等待窗口，避免某源挂起后一直不切下一个候选。
-        cfg.timeoutIntervalForResource = timeout
+        // request 超时约束的是两次数据到达之间的等待：连不上或源站卡死时快速失败并切换候选。
+        cfg.timeoutIntervalForRequest = requestTimeout
+        // resource 是整个下载的总时长上限，必须远大于空闲超时；否则慢网下只要总耗时超过
+        // 25s，即使数据持续到达也会被系统取消，导致更新包在弱网永远下不完。
+        cfg.timeoutIntervalForResource = resourceTimeout
         let session = URLSession(configuration: cfg)
         let task = session.downloadTask(with: url)
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in

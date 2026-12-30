@@ -209,6 +209,14 @@ struct WidgetData {
         return (cur, next)
     }
 
+    /// Widget 进程内台标文件缓存：时间线每次刷新都会重复读取同一批小图，
+    /// 按文件路径缓存 Data，避免一次刷新内对多个台标反复磁盘 IO。数量限制在小组件实际展示规模内。
+    private static let logoDataCache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.countLimit = 60
+        return cache
+    }()
+
     /// 本地台标缓存（与主 App LogoCache 同一哈希规则）。
     /// 优先读 appex 容器内缓存；兜底经 getpwuid 取真实用户主目录，直读主 App 缓存目录（沙盒只读例外 `/`）。
     func logoImage(for station: RadioStation) -> Data? {
@@ -227,7 +235,12 @@ struct WidgetData {
         }
         for dir in dirs {
             let file = dir.appendingPathComponent(name)
-            if let d = try? Data(contentsOf: file) { return d }
+            let cacheKey = file.path as NSString
+            if let cached = Self.logoDataCache.object(forKey: cacheKey) { return cached as Data }
+            if let d = try? Data(contentsOf: file) {
+                Self.logoDataCache.setObject(d as NSData, forKey: cacheKey)
+                return d
+            }
         }
         return nil
     }

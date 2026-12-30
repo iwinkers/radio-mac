@@ -330,13 +330,18 @@ struct BrandIcon: View {
     var size: CGFloat
     @Environment(\.colorScheme) private var colorScheme
 
+    // 品牌图只从 bundle 读取解码一次并按深浅色缓存：侧边栏会因搜索输入、切页、
+    // 播放状态变化频繁重建，不能在每次 body 计算时同步读盘解码同一张 PNG。
+    private static let lightImage = loadBundleImage(named: "AppIconLight")
+    private static let darkImage = loadBundleImage(named: "AppIconDark")
+
+    private static func loadBundleImage(named name: String) -> NSImage? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png") else { return nil }
+        return NSImage(contentsOf: url)
+    }
+
     private var image: NSImage? {
-        let name = colorScheme == .dark ? "AppIconDark" : "AppIconLight"
-        if let url = Bundle.main.url(forResource: name, withExtension: "png"),
-           let img = NSImage(contentsOf: url) {
-            return img
-        }
-        return NSApp.applicationIconImage
+        (colorScheme == .dark ? Self.darkImage : Self.lightImage) ?? NSApp.applicationIconImage
     }
 
     var body: some View {
@@ -1340,7 +1345,8 @@ struct SubscriptionSettingsSheet: View {
     }
 
     private var stationCount: Int {
-        store.stations.filter { $0.subId == sub.id }.count
+        // 命中随 stationsVersion 失效的订阅计数缓存，避免表单每次输入都全量遍历电台。
+        store.stationCountBySub()[sub.id] ?? 0
     }
 
     /// 本地导入还是远程订阅。
