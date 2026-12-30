@@ -57,10 +57,12 @@ enum PlaybackStore {
         let currentId = existing.currentId ?? existing.recentIds?.first
         // 进程重启后不保留活跃音频会话：把残留的在播标记校正为未播，避免 Widget 按旧快照
         // 显示暂停按钮，而主 App 内存已无播放会话、toggle 被静默 return，图标点了不变。
+        // 睡眠定时是短期会话、重启后不会重建计时器（正常退出也会主动取消），因此残留的
+        // deadline 一律清空，避免 Widget 显示一个到点不会停止播放的“幽灵倒计时”。
         let state = PlaybackState(currentId: currentId, isPlaying: false,
                                   recentIds: existing.recentIds, playCounts: existing.playCounts,
                                   accentHex: existing.accentHex,
-                                  timerDeadline: existing.timerDeadline,
+                                  timerDeadline: nil,
                                   volume: existing.volume)
         cached = state
         guard let data = try? JSONEncoder().encode(state) else { return }

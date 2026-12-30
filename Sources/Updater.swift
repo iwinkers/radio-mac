@@ -42,7 +42,7 @@ final class Updater {
                 guard let info = try await fetchRelease() else {
                     throw UpdateError.parse
                 }
-                let cmp = compareVersion(info.tag, currentVersion)
+                let cmp = VersionCompare.compare(info.tag, currentVersion)
                 log.info("更新检查 current=\(self.currentVersion, privacy: .public) latest=\(info.tag, privacy: .public) cmp=\(cmp)")
                 if cmp > 0 {
                     showUpdateAlert(info: info)
@@ -126,7 +126,7 @@ final class Updater {
                 showPanel("正在下载更新包…")
                 let dmgPath = try await downloadDMG(url: dmgURL, tag: info.tag)
                 showPanel("正在校验安装包…")
-                let stagedApp = try await prepareStagedApp(dmgPath: dmgPath, expectedTag: info.tag)
+                let stagedApp = try await Self.prepareStagedApp(dmgPath: dmgPath, expectedTag: info.tag)
                 showPanel("正在安装，完成后将自动重启…")
                 try await installAndRelaunch(stagedApp: stagedApp)
                 // 后台脚本已接管覆盖安装；延迟片刻后退出主进程，交由脚本拉起新包。
@@ -191,7 +191,9 @@ final class Updater {
     }
 
     /// 挂载 dmg → 定位卷内 .app → 自检版本与目标标签一致 → 拷贝到临时暂存目录。
-    private func prepareStagedApp(dmgPath: String, expectedTag: String) async throws -> URL {
+    /// 声明为 nonisolated async：hdiutil 等待与整包拷贝都是阻塞 IO，从 MainActor
+    /// await 到这里后在后台线程执行，挂载慢时不再卡住更新面板与主界面。
+    private nonisolated static func prepareStagedApp(dmgPath: String, expectedTag: String) async throws -> URL {
         let out = try runProcess("/usr/bin/hdiutil",
                                  ["attach", "-nobrowse", "-readonly", "-plist", dmgPath])
         let plist = try PropertyListSerialization.propertyList(from: out, options: [], format: nil)
@@ -199,7 +201,7 @@ final class Updater {
         guard let mount = entities.compactMap({ $0["mount-point"] as? String }).first else {
             throw UpdateError.install
         }
-        defer { detach(mount) }
+        defer { detachMount(mount) }
 
         let fm = FileManager.default
         let mountURL = URL(fileURLWithPath: mount)
@@ -212,7 +214,7 @@ final class Updater {
         // 自检：包内版本必须与目标标签一致，避免装错包。
         guard let bundle = Bundle(url: sourceApp),
               let ver = bundle.infoDictionary?["CFBundleShortVersionString"] as? String,
-              compareVersion(expectedTag, ver) == 0 else {
+              VersionCompare.compare(expectedTag, ver) == 0 else {
             throw UpdateError.install
         }
 
@@ -287,43 +289,58 @@ final class Updater {
         try proc.run()
     }
 
-    private func detach(_ mount: String) {
+    private nonisolated static func detachMount(_ mount: String) {
         _ = try? runProcess("/usr/bin/hdiutil", ["detach", mount])
     }
 
+    /// 运行子进程并返回 stdout。stdout/stderr 由两个后台线程并发读到 EOF，
+    /// 避免输出填满管道缓冲后子进程阻塞、而父进程在 waitUntilExit 后才串行读取形成死锁。
     @discardableResult
-    private func runProcess(_ launchPath: String, _ args: [String]) throws -> Data {
+    private nonisolated static func runProcess(_ launchPath: String, _ args: [String]) throws -> Data {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: launchPath)
         p.arguments = args
-        let out = Pipe()
-        let err = Pipe()
-        p.standardOutput = out
-        p.standardError = err
-        try p.run()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { throw UpdateError.install }
-        return out.fileHandleForReading.readDataToEndOfFile()
-    }
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        p.standardOutput = outPipe
+        p.standardError = errPipe
 
-    // MARK: - 版本比较
-
-    private func compareVersion(_ a: String, _ b: String) -> Int {
-        let na = components(a), nb = components(b)
-        let count = max(na.count, nb.count)
-        for i in 0..<count {
-            let x = i < na.count ? na[i] : 0
-            let y = i < nb.count ? nb[i] : 0
-            if x != y { return x > y ? 1 : -1 }
+        let group = DispatchGroup()
+        let outBox = PipeDataBox()
+        let errBox = PipeDataBox()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            outBox.set(outPipe.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
         }
-        return 0
-    }
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            errBox.set(errPipe.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
+        }
 
-    private func components(_ raw: String) -> [Int] {
-        let cleaned = raw.lowercased().replacingOccurrences(of: "v", with: "")
-        // 非数字字符（小数点、v、空格等）一律作为分段分隔，避免点号留在片段内导致 Int 解析失败。
-        return cleaned.split(whereSeparator: { !$0.isNumber })
-            .compactMap { Int($0) }
+        do {
+            try p.run()
+        } catch {
+            // 启动失败也要关闭父进程写端，读线程才能收到 EOF 退出，避免泄漏。
+            outPipe.fileHandleForWriting.closeFile()
+            errPipe.fileHandleForWriting.closeFile()
+            group.wait()
+            throw error
+        }
+
+        // 关闭父进程持有的写端；子进程退出后其写端关闭，读端才能收到 EOF。
+        outPipe.fileHandleForWriting.closeFile()
+        errPipe.fileHandleForWriting.closeFile()
+        p.waitUntilExit()
+        group.wait()
+
+        guard p.terminationStatus == 0 else {
+            let errData = errBox.data
+            if !errData.isEmpty { FileHandle.standardError.write(errData) }
+            throw UpdateError.install
+        }
+        return outBox.data
     }
 
     // MARK: - 弹窗
@@ -500,4 +517,45 @@ private enum UpdateError: Error {
     case parse
     case dmgNotFound
     case install
+}
+
+/// 子进程管道输出的线程安全收集盒（后台读线程写入，等待结束后读取）。
+/// 内部用 NSLock 保护可变数据，故显式声明 @unchecked Sendable。
+private final class PipeDataBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = Data()
+
+    func set(_ data: Data) {
+        lock.lock()
+        storage = data
+        lock.unlock()
+    }
+
+    var data: Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
+/// 点分版本号比较（纯逻辑、无 actor 隔离）：更新检查在 MainActor、
+/// 下载后的包版本自检在后台线程，两处都可直接调用。
+enum VersionCompare {
+    static func compare(_ a: String, _ b: String) -> Int {
+        let na = components(a), nb = components(b)
+        let count = max(na.count, nb.count)
+        for i in 0..<count {
+            let x = i < na.count ? na[i] : 0
+            let y = i < nb.count ? nb[i] : 0
+            if x != y { return x > y ? 1 : -1 }
+        }
+        return 0
+    }
+
+    static func components(_ raw: String) -> [Int] {
+        let cleaned = raw.lowercased().replacingOccurrences(of: "v", with: "")
+        // 非数字字符（小数点、v、空格等）一律作为分段分隔，避免点号留在片段内导致 Int 解析失败。
+        return cleaned.split(whereSeparator: { !$0.isNumber })
+            .compactMap { Int($0) }
+    }
 }

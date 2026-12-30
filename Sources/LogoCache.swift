@@ -18,6 +18,9 @@ final class LogoCache {
     private static let diskReencodeMinBytes = 180_000
     /// 历史大文件一次性压缩的完成标记（仅升级后跑一轮）。
     private static let optimizePassKey = "logoDiskOptimizeV1Done"
+    /// 单个台标已做过压缩判定的扩展属性名。超阈值但重编码无收益的图不会被改写，
+    /// 用该标记避免每次磁盘命中都重新解码+编码一遍。
+    private static let optimizeCheckedXAttr = "com.youngmister.radio.optimize-checked"
     /// 磁盘台标缓存容量兜底：总量 / 文件数超过上限后，按最后访问时间最旧优先淘汰。
     private static let maxDiskBytes: Int = 200 * 1024 * 1024
     private static let maxDiskFiles = 6000
@@ -57,6 +60,20 @@ final class LogoCache {
         return diskDir.appendingPathComponent(name)
     }
 
+    /// 该磁盘文件是否已经做过压缩判定（扩展属性随文件删除/替换自然失效）。
+    private static func isOptimizeChecked(_ url: URL) -> Bool {
+        getxattr(url.path, optimizeCheckedXAttr, nil, 0, 0, 0) >= 0
+    }
+
+    /// 标记该文件已完成压缩判定；属性写入失败不影响主流程，最坏只是下次再尝试一次。
+    private static func markOptimizeChecked(_ url: URL) {
+        let value = Data("1".utf8)
+        value.withUnsafeBytes { raw in
+            _ = setxattr(url.path, optimizeCheckedXAttr,
+                         raw.baseAddress, raw.count, 0, 0)
+        }
+    }
+
     /// 仅查内存缓存；磁盘命中走 load 后台解码，避免在主线程读文件解码。
     func cachedImage(for urlString: String) -> NSImage? {
         guard let key = normalizedKey(urlString) else { return nil }
@@ -79,8 +96,12 @@ final class LogoCache {
                let img = Self.downsampled(data: data) {
                 self.store(img, key: key)
                 // 命中的若是历史原图大图，惰性转码覆盖为小尺寸，后续读取与 Widget 都更省 IO。
-                if let optimized = Self.optimizedDiskData(from: data) {
-                    try? optimized.write(to: file, options: .atomic)
+                // 每张图只做一轮判定：已标记（含“压缩无收益”）的不再重复全量编解码。
+                if !Self.isOptimizeChecked(file) {
+                    if let optimized = Self.optimizedDiskData(from: data) {
+                        try? optimized.write(to: file, options: .atomic)
+                    }
+                    Self.markOptimizeChecked(file)
                 }
                 DispatchQueue.main.async { completion(img) }
                 return
@@ -93,6 +114,8 @@ final class LogoCache {
                 self.store(img, key: key)
                 let toWrite = Self.optimizedDiskData(from: data) ?? data
                 try? toWrite.write(to: file, options: .atomic)
+                // 上面已完成一次压缩决策，直接打标，避免下次磁盘命中再算一遍。
+                Self.markOptimizeChecked(file)
                 DispatchQueue.main.async { completion(img) }
             }.resume()
         }
@@ -177,10 +200,13 @@ final class LogoCache {
             }
             candidates.sort { $0.size > $1.size }
             for item in candidates.prefix(120) {
-                guard let data = try? Data(contentsOf: item.url),
-                      let optimized = Self.optimizedDiskData(from: data) else { continue }
-                // 原子覆盖：与常规读取/下载并发时也不会留下半截文件。
-                try? optimized.write(to: item.url, options: .atomic)
+                guard let data = try? Data(contentsOf: item.url) else { continue }
+                if let optimized = Self.optimizedDiskData(from: data) {
+                    // 原子覆盖：与常规读取/下载并发时也不会留下半截文件。
+                    try? optimized.write(to: item.url, options: .atomic)
+                }
+                // 无论是否实际压缩（含重编码无收益）都标记为已处理，避免命中时重复转码。
+                Self.markOptimizeChecked(item.url)
             }
             UserDefaults.standard.set(true, forKey: Self.optimizePassKey)
         }
@@ -195,8 +221,9 @@ final class LogoCache {
 
     /// 后台批量预取台标：内存/磁盘已有均跳过，仅下载缺失项并写磁盘，不占内存缓存。
     func prefetch(_ urls: [String]) {
-        let keys = Set(urls.compactMap { normalizedKey($0) })
         prefetchQueue.async {
+            // URL 规范化放在后台队列，避免数千个台标在调用线程（通常是主线程）集中解析。
+            let keys = Set(urls.compactMap { self.normalizedKey($0) })
             let semaphore = DispatchSemaphore(value: 6)
             for key in keys {
                 guard let url = URL(string: key) else { continue }
@@ -221,9 +248,10 @@ final class LogoCache {
 
     /// 同步清理磁盘缓存：先删除不再被引用的台标；总量/文件数仍超上限时，按最旧访问时间 LRU 淘汰。
     func sync(keeping urls: [String]) {
-        let keepKeys = Set(urls.compactMap { normalizedKey($0) })
-        let keepHashes = Set(keepKeys.map { fileURL(for: $0).lastPathComponent })
         ioQueue.async {
+            // 规范化与数千次 SHA256 全部放到 IO 队列，避免占用主线程。
+            let keepKeys = Set(urls.compactMap { self.normalizedKey($0) })
+            let keepHashes = Set(keepKeys.map { self.fileURL(for: $0).lastPathComponent })
             guard let files = try? FileManager.default.contentsOfDirectory(
                 at: self.diskDir, includingPropertiesForKeys: nil) else { return }
             var entries: [(url: URL, mtime: Date, size: Int)] = []
