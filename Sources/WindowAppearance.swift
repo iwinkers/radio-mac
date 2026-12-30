@@ -144,7 +144,7 @@ final class SubscriptionFormPresenter: NSObject, NSWindowDelegate {
 
     func edit(_ sub: Subscription) {
         StatusBarController.shared?.closePanel()
-        show(title: "订阅设置", size: NSSize(width: 460, height: 460)) {
+        show(title: "订阅设置", size: NSSize(width: 460, height: 480)) {
             SubscriptionSettingsSheet(sub: sub, onFinished: { [weak self] in self?.close() })
         }
     }

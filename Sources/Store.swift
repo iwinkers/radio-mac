@@ -25,6 +25,8 @@ final class RadioStore: ObservableObject {
     private static let remoteFailTTL: TimeInterval = 300
     /// 解析后的节目单缓存（按 station.id）；stations / epg / 远程节目单变化时失效。
     private var programCache: [String: [ProgramItem]] = [:]
+    /// programCache 当前挂载的日历日；日表类节目只有 HH:mm，跨零点需按新一天重算。
+    private var programCacheDay: Date = Calendar.current.startOfDay(for: Date())
     /// 各订阅源台数统计缓存：stations 变化时失效。
     private var subCountCache: [String: Int]?
     /// 电台列表内容版本号：stations 增删/替换时递增，供视图层判断分类/统计缓存是否过期。
@@ -425,12 +427,26 @@ final class RadioStore: ObservableObject {
         refreshLogoCache()
     }
 
-    func updateSub(_ sub: Subscription, name: String, epgUrl: String) {
+    func updateSub(_ sub: Subscription, name: String, url: String? = nil, epgUrl: String) {
         guard let idx = subs.firstIndex(where: { $0.id == sub.id }) else { return }
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
         subs[idx].name = trimmedName.isEmpty ? sub.name : trimmedName
         subs[idx].epgUrl = epgUrl.trimmingCharacters(in: .whitespaces)
+
+        // 远程订阅地址变更：更新后按新地址重新拉取并原位替换该源电台；本地文件源不改地址。
+        var urlChanged = false
+        if let url {
+            let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedURL.isEmpty, trimmedURL != subs[idx].url {
+                subs[idx].url = trimmedURL
+                urlChanged = true
+            }
+        }
+        let updated = subs[idx]
         save()
+        if urlChanged {
+            Task { await refreshSub(updated) }
+        }
     }
 
     private func mergeEPG(_ fresh: EPGStore) {
@@ -602,6 +618,12 @@ final class RadioStore: ObservableObject {
     }
 
     func programs(for station: RadioStation) -> [ProgramItem] {
+        // 跨日历日清空派生缓存：HH:mm 日表需重新挂载到当天，否则过夜后当前/下一档会全空。
+        let today = Calendar.current.startOfDay(for: Date())
+        if programCacheDay != today {
+            programCache.removeAll()
+            programCacheDay = today
+        }
         if let cached = programCache[station.id] { return cached }
         var list = resolve(station.programs)
         if let ext = epg.byId[station.tvgId] { list.append(contentsOf: resolve(ext)) }

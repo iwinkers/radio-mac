@@ -1330,8 +1330,10 @@ struct SubscriptionSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let sub: Subscription
     @State private var name: String
+    @State private var url: String
     @State private var epg: String
     @State private var confirmDelete = false
+    @State private var invalidURL = false
 
     /// 以独立窗口承载时用于关闭窗口；sheet 语境下为 nil。
     private let onFinished: (() -> Void)?
@@ -1340,6 +1342,7 @@ struct SubscriptionSettingsSheet: View {
         self.sub = sub
         self.onFinished = onFinished
         _name = State(initialValue: sub.name)
+        _url = State(initialValue: sub.url)
         _epg = State(initialValue: sub.epgUrl)
     }
 
@@ -1352,10 +1355,10 @@ struct SubscriptionSettingsSheet: View {
         URL(string: sub.url)?.isFileURL ?? false
     }
 
-    /// 来源展示：远程显示订阅地址，本地导入显示文件名。
-    private var sourceDisplay: String {
-        guard let u = URL(string: sub.url) else { return sub.url }
-        return u.isFileURL ? u.lastPathComponent : sub.url
+    /// 本地来源展示文件名。
+    private var localFileName: String {
+        guard let u = URL(string: sub.url), u.isFileURL else { return sub.url }
+        return u.lastPathComponent
     }
 
     var body: some View {
@@ -1369,13 +1372,19 @@ struct SubscriptionSettingsSheet: View {
                         Spacer()
                         Text("\(stationCount) 个").foregroundStyle(.secondary)
                     }
-                    HStack {
-                        Text(isLocalSource ? "本地文件" : "订阅地址")
-                        Spacer()
-                        Text(sourceDisplay)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                    if isLocalSource {
+                        HStack {
+                            Text("本地文件")
+                            Spacer()
+                            Text(localFileName)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    } else {
+                        TextField("订阅地址", text: $url)
+                            .textFieldStyle(.roundedBorder)
+                            .disableAutocorrection(true)
                     }
                 }
                 Section {
@@ -1385,6 +1394,31 @@ struct SubscriptionSettingsSheet: View {
                     Text("节目单")
                 } footer: {
                     Text("可选，支持 XMLTV 或 JSON 节目单；若列表本身已自带可留空。")
+                }
+                Section {
+                    HStack(spacing: 0) {
+                        Button {
+                            saveChanges()
+                        } label: {
+                            Text("保存")
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider()
+
+                        Button {
+                            finish()
+                        } label: {
+                            Text("取消")
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
+                                .foregroundStyle(.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 Section {
                     Button(role: .destructive) {
@@ -1397,17 +1431,6 @@ struct SubscriptionSettingsSheet: View {
             }
             .formStyle(.grouped)
             .navigationTitle("订阅设置")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("返回") { finish() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
-                        store.updateSub(sub, name: name, epgUrl: epg)
-                        finish()
-                    }
-                }
-            }
             .alert("移除订阅", isPresented: $confirmDelete) {
                 Button("移除", role: .destructive) {
                     store.removeSub(sub)
@@ -1417,8 +1440,29 @@ struct SubscriptionSettingsSheet: View {
             } message: {
                 Text("移除订阅「\(sub.name)」及其电台？")
             }
+            .alert("订阅地址无效", isPresented: $invalidURL) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("请输入有效的 http 或 https 订阅链接。")
+            }
         }
-        .frame(width: 460, height: 460)
+        .frame(width: 460, height: 480)
+    }
+
+    private func saveChanges() {
+        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isLocalSource {
+            guard let u = URL(string: trimmedURL),
+                  let scheme = u.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme) else {
+                invalidURL = true
+                return
+            }
+        }
+        store.updateSub(sub, name: name,
+                        url: isLocalSource ? nil : trimmedURL,
+                        epgUrl: epg)
+        finish()
     }
 
     private func finish() {

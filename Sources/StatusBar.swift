@@ -116,7 +116,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         dockItem.state = UserDefaults.standard.bool(forKey: Self.hideDockKey) ? .on : .off
         menu.addItem(dockItem)
 
-        menu.addItem(makeItem("打开主窗口", #selector(showMainWindow)))
         menu.addItem(makeItem("检查更新…", #selector(checkUpdate)))
         let autoItem = makeItem("自动更新", #selector(toggleAutoUpdate))
         autoItem.state = Updater.shared.autoUpdate ? .on : .off
@@ -229,10 +228,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 actions.autoenablesItems = false
                 let edit = makeItem("编辑…", #selector(editSubscription(_:)))
                 edit.representedObject = sub
-                let delete = makeItem("删除订阅源…", #selector(deleteSubscription(_:)))
-                delete.representedObject = sub
                 actions.addItem(edit)
-                actions.addItem(delete)
 
                 item.submenu = actions
                 submenu.addItem(item)
@@ -268,21 +264,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         SubscriptionFormPresenter.shared.edit(sub)
     }
 
-    @objc private func deleteSubscription(_ sender: NSMenuItem) {
-        guard let sub = sender.representedObject as? Subscription else { return }
-        NSApp.activate(ignoringOtherApps: true)
-
-        let alert = NSAlert()
-        alert.messageText = "删除订阅「\(sub.name)」及其电台？"
-        alert.alertStyle = .warning
-        let deleteButton = alert.addButton(withTitle: "删除")
-        deleteButton.hasDestructiveAction = true
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-
-        RadioStore.shared.removeSub(sub)
-    }
-
     @objc private func checkUpdate() {
         Updater.shared.checkForUpdates(interactive: true)
     }
@@ -306,12 +287,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         lastPolicyToggle = Date()
         NSApp.setActivationPolicy(hidden ? .accessory : .regular)
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    @objc private func showMainWindow() {
-        // 窗口的持有/重建统一交给 AppDelegate：不能靠 contentViewController 类型猜测，
-        // 因为 RootView 经过 environmentObject/frame 包装后并非 NSHostingController<RootView>。
-        (NSApp.delegate as? AppDelegate)?.showMainWindow()
     }
 
     @objc private func quitApp() {

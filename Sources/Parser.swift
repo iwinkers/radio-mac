@@ -38,9 +38,16 @@ enum TimeParse {
                   let r = Range(m.range(at: i), in: s) else { return 0 }
             return Int(s[r]) ?? 0
         }
-        var d = Calendar.current.dateComponents([.year,.month,.day], from: base)
-        d.hour = group(1); d.minute = group(2); d.second = 0
-        return Calendar.current.date(from: d)
+        let cal = Calendar.current
+        let hour = group(1), minute = group(2)
+        // 日表常用 24:00 表示当天收尾；DateComponents.hour 仅接受 0–23，
+        // 直接构造会返回 nil，统一归一到次日 00:00，避免最后一档丢失结束时间。
+        if hour == 24 && minute == 0 {
+            return cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: base))
+        }
+        var d = cal.dateComponents([.year,.month,.day], from: base)
+        d.hour = hour; d.minute = minute; d.second = 0
+        return cal.date(from: d)
     }
 
     static func date(startRaw: String?, stopRaw: String?, base: Date) -> (Date?, Date?) {
