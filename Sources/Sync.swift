@@ -6,13 +6,16 @@ struct SyncSnapshot: Codable {
     var subs: [Subscription]
     /// 收藏电台 id 列表（按收藏顺序）；旧版本云端快照缺失按空处理。
     var favorites: [String]
+    /// 收藏顺序最后变更时间；旧版本云端快照缺失为 nil，合并时回退并集语义。
+    var favoritesUpdatedAt: Date?
     var savedAt: Date
 
-    enum CodingKeys: String, CodingKey { case subs, favorites, savedAt }
+    enum CodingKeys: String, CodingKey { case subs, favorites, favoritesUpdatedAt, savedAt }
 
-    init(subs: [Subscription], favorites: [String], savedAt: Date) {
+    init(subs: [Subscription], favorites: [String], favoritesUpdatedAt: Date? = nil, savedAt: Date) {
         self.subs = subs
         self.favorites = favorites
+        self.favoritesUpdatedAt = favoritesUpdatedAt
         self.savedAt = savedAt
     }
 
@@ -20,8 +23,15 @@ struct SyncSnapshot: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         subs = try c.decode([Subscription].self, forKey: .subs)
         favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? []
+        favoritesUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .favoritesUpdatedAt)
         savedAt = try c.decode(Date.self, forKey: .savedAt)
     }
+}
+
+/// 收藏合并结果：有序 id 列表 + 合并后的顺序时间戳（取两端最大值，不重置为当前时间）。
+struct FavoriteMergeResult: Equatable, Sendable {
+    var ids: [String]
+    var updatedAt: Date?
 }
 
 enum SyncState: Equatable {
@@ -63,12 +73,13 @@ final class CloudSync: ObservableObject {
     // MARK: 推送
 
     /// 把本地订阅源与收藏电台写入 iCloud Drive。
-    func push(subs: [Subscription], favorites: [String]) {
+    func push(subs: [Subscription], favorites: [String], favoritesUpdatedAt: Date?) {
         guard let dir = syncDir, let file = syncFile else { state = .unavailable; return }
         guard isAvailable else { state = .unavailable; return }
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            let snap = SyncSnapshot(subs: subs, favorites: favorites, savedAt: Date())
+            let snap = SyncSnapshot(subs: subs, favorites: favorites,
+                                    favoritesUpdatedAt: favoritesUpdatedAt, savedAt: Date())
             let data = try JSONEncoder().encode(snap)
             try data.write(to: file, options: .atomic)
             lastSync = Date()
@@ -81,12 +92,12 @@ final class CloudSync: ObservableObject {
     // MARK: 拉取
 
     /// 读取云端快照；不存在或损坏时返回 nil。
-    func pull() -> (subs: [Subscription], favorites: [String])? {
+    func pull() -> (subs: [Subscription], favorites: [String], favoritesUpdatedAt: Date?)? {
         guard let file = syncFile,
               fm.fileExists(atPath: file.path),
               let data = try? Data(contentsOf: file),
               let snap = try? JSONDecoder().decode(SyncSnapshot.self, from: data) else { return nil }
-        return (snap.subs, snap.favorites)
+        return (snap.subs, snap.favorites, snap.favoritesUpdatedAt)
     }
 
     /// 云端文件最近修改时间（用于判断其他设备是否更新过）。
@@ -179,14 +190,36 @@ final class CloudSync: ObservableObject {
         return result
     }
 
-    /// 收藏按 id 取并集，本地顺序在前，远端补本地没有的收藏。
-    static func mergeFavorites(local: [String], remote: [String]) -> [String] {
+    /// 收藏合并：id 取并集不丢收藏；两端都有顺序时间戳且能分出先后时，整表顺序以最后调整的
+    /// 一端为基准，另一端独有的 id（多为尚未同步的新增）追加到末尾。任一端缺时间戳（旧版本
+    /// 数据）或时间相等时，回退“本地顺序在前、远端新增追加”的经典并集，避免升级瞬间强改顺序。
+    /// 合并后的时间取两端最大值（不重置为当前时间），保证结果幂等、不会因每次拉取产生新时间而反复推送。
+    ///
+    /// 已知限制：当前没有删除墓碑，“另一端独有”无法区分“新增收藏”与“尚未同步的删除”，
+    /// 因此一台取消的收藏仍可能被另一台的旧列表补回；删除跨机同步需另做墓碑。
+    nonisolated static func mergeFavorites(local: [String], localTime: Date?,
+                                           remote: [String], remoteTime: Date?) -> FavoriteMergeResult {
+        let mergedTime = [localTime, remoteTime].compactMap { $0 }.max()
+
+        if let lt = localTime, let rt = remoteTime, lt != rt {
+            let remoteWins = rt > lt
+            let base = remoteWins ? remote : local
+            let other = remoteWins ? local : remote
+            var seen = Set(base)
+            var ids = base
+            for id in other where !seen.contains(id) {
+                seen.insert(id)
+                ids.append(id)
+            }
+            return FavoriteMergeResult(ids: ids, updatedAt: mergedTime)
+        }
+
         var seen = Set(local)
-        var out = local
+        var ids = local
         for id in remote where !seen.contains(id) {
             seen.insert(id)
-            out.append(id)
+            ids.append(id)
         }
-        return out
+        return FavoriteMergeResult(ids: ids, updatedAt: mergedTime)
     }
 }

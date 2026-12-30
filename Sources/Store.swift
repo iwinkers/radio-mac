@@ -18,6 +18,8 @@ final class RadioStore: ObservableObject {
     @Published var remotePrograms: [String: [ProgramItem]] = [:]
     /// 收藏电台 id 列表（按收藏先后顺序），本地持久化。
     @Published var favorites: [String] = []
+    /// 收藏顺序最后变更时间（仅收藏增删/排序/移除推进）；用于 iCloud 多机按最后调整合并顺序。
+    private var favoritesUpdatedAt: Date?
     private var remoteCache: [String: (programs: [ProgramItem], expires: Date)] = [:]
     private var remoteInflight = Set<String>()
     private let remoteTTL: TimeInterval = 3600
@@ -129,6 +131,7 @@ final class RadioStore: ObservableObject {
         stations = snap.stations
         freshIds = Set(snap.freshIds ?? [])
         favorites = snap.favorites ?? []
+        favoritesUpdatedAt = snap.favoritesUpdatedAt
 
         // 启动迁移：滚动丢弃过期节目、清理已删订阅残留的 EPG/远程单，缩小快照与后续编码量。
         let rawRemote = snap.remotePrograms ?? [:]
@@ -185,7 +188,8 @@ final class RadioStore: ObservableObject {
         let snap = RadioSnapshot(subs: subs, stations: stations,
                                  freshIds: Array(freshIds),
                                  epg: epg, remotePrograms: remotePrograms,
-                                 favorites: favorites)
+                                 favorites: favorites,
+                                 favoritesUpdatedAt: favoritesUpdatedAt)
         writeSnapshotsToDisk(snap, makeWidgetSnapshot(), mainURL: dbURL, docs: PlaybackStore.containerDocs)
     }
 
@@ -194,7 +198,8 @@ final class RadioStore: ObservableObject {
         let snap = RadioSnapshot(subs: subs, stations: stations,
                                  freshIds: Array(freshIds),
                                  epg: epg, remotePrograms: remotePrograms,
-                                 favorites: favorites)
+                                 favorites: favorites,
+                                 favoritesUpdatedAt: favoritesUpdatedAt)
         let widgetSnap = makeWidgetSnapshot()
         let mainURL = dbURL
         let docs = PlaybackStore.containerDocs
@@ -262,7 +267,11 @@ final class RadioStore: ObservableObject {
         }
         remoteMtime = cloud.remoteModificationDate()
         subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
-        favorites = CloudSync.mergeFavorites(local: favorites, remote: remote.favorites)
+        let favMerge = CloudSync.mergeFavorites(
+            local: favorites, localTime: favoritesUpdatedAt,
+            remote: remote.favorites, remoteTime: remote.favoritesUpdatedAt)
+        favorites = favMerge.ids
+        favoritesUpdatedAt = favMerge.updatedAt
         refreshLogoCache()
         save()
     }
@@ -273,7 +282,8 @@ final class RadioStore: ObservableObject {
         pushTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled, let self else { return }
-            self.cloud.push(subs: self.subs, favorites: self.favorites)
+            self.cloud.push(subs: self.subs, favorites: self.favorites,
+                            favoritesUpdatedAt: self.favoritesUpdatedAt)
             self.remoteMtime = self.cloud.remoteModificationDate()
         }
     }
@@ -325,10 +335,14 @@ final class RadioStore: ObservableObject {
     /// 手动立即双向同步。
     func syncNow() {
         cloud.state = .syncing
-        cloud.push(subs: subs, favorites: favorites)
+        cloud.push(subs: subs, favorites: favorites, favoritesUpdatedAt: favoritesUpdatedAt)
         if let remote = cloud.pull() {
             subs = CloudSync.merge(localSubs: subs, remote: remote.subs)
-            favorites = CloudSync.mergeFavorites(local: favorites, remote: remote.favorites)
+            let favMerge = CloudSync.mergeFavorites(
+                local: favorites, localTime: favoritesUpdatedAt,
+                remote: remote.favorites, remoteTime: remote.favoritesUpdatedAt)
+            favorites = favMerge.ids
+            favoritesUpdatedAt = favMerge.updatedAt
             refreshLogoCache()
             save()
         }
@@ -685,6 +699,7 @@ final class RadioStore: ObservableObject {
         } else {
             favorites.append(station.id)
         }
+        favoritesUpdatedAt = Date()
         save()
     }
 
@@ -699,12 +714,14 @@ final class RadioStore: ObservableObject {
         let target = up ? idx - 1 : idx + 1
         guard favorites.indices.contains(target) else { return }
         favorites.swapAt(idx, target)
+        favoritesUpdatedAt = Date()
         save()
     }
 
     /// 移除指定收藏（管理窗口使用）；与取消收藏不同，按 id 直接删除，避免索引歧义。
     func removeFavorite(id: String) {
         favorites.removeAll { $0 == id }
+        favoritesUpdatedAt = Date()
         save()
     }
 

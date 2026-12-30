@@ -18,8 +18,8 @@ targets:
         CFBundleDisplayName: 少年先生的电台
         CFBundleName: Radio
         CFBundleIconName: AppIcon
-        CFBundleShortVersionString: "1.16.30"
-        CFBundleVersion: "203"
+        CFBundleShortVersionString: "1.16.31"
+        CFBundleVersion: "204"
         LSApplicationCategoryType: public.app-category.music
         LSMinimumSystemVersion: "15.0"
         LSUIElement: true
@@ -60,8 +60,8 @@ targets:
       properties:
         CFBundleDisplayName: 少年先生的电台
         CFBundleName: RadioWidget
-        CFBundleShortVersionString: "1.16.30"
-        CFBundleVersion: "203"
+        CFBundleShortVersionString: "1.16.31"
+        CFBundleVersion: "204"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

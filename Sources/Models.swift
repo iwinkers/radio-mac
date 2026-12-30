@@ -155,5 +155,8 @@ struct RadioSnapshot: Codable, Sendable {
     var remotePrograms: [String: [ProgramItem]]?
     /// 收藏电台 id 列表（按收藏顺序）；旧快照缺失为空。
     var favorites: [String]?
+    /// 用户最后一次调整收藏（收藏/取消/排序/移除）的时间；仅收藏变更推进，
+    /// 订阅刷新、节目单落盘等不修改它。旧快照缺失为 nil，合并时回退并集语义。
+    var favoritesUpdatedAt: Date?
 }
 
