@@ -285,12 +285,16 @@ final class RadioStore: ObservableObject {
         // 无实际差异时跳过全量落盘与台标扫描，避免启动/回前台做无用的数 MB 编码和数千次 URL 规范化。
         guard mergedSubs != subs
                 || favMerge.ids != favorites
-                || favMerge.updatedAt != favoritesUpdatedAt else { return }
+                || favMerge.updatedAt != favoritesUpdatedAt else {
+            AppLog.sync.debug("云端快照无实质差异，跳过落盘与台标扫描")
+            return
+        }
         subs = mergedSubs
         favorites = favMerge.ids
         favoritesUpdatedAt = favMerge.updatedAt
         refreshLogoCache()
         save()
+        AppLog.sync.info("已合并云端变更：订阅 \(mergedSubs.count, privacy: .public) 个，收藏 \(favMerge.ids.count, privacy: .public) 个")
     }
 
     /// 防抖推送本地订阅源与收藏电台到 iCloud Drive。
@@ -340,13 +344,17 @@ final class RadioStore: ObservableObject {
     private func scheduleNextPoll() {
         pollTimer?.invalidate()
         let interval = cloud.isAvailable ? Self.pollInterval : Self.pollIntervalUnavailable
-        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.checkCloudPoll()
                 self.scheduleNextPoll()
             }
         }
+        // 长间隔兜底轮询允许较大的系统调度容差以合并唤醒；不可用探测（10 分钟）容差 30s。
+        timer.tolerance = interval >= 3600 ? 3600 : 30
+        pollTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     /// 手动立即双向同步。
@@ -379,6 +387,9 @@ final class RadioStore: ObservableObject {
                     self?.objectWillChange.send()
                 }
             }
+            // 允许系统把该前台定时器与其他唤醒合并（最多延后 10s），减少离散唤醒；
+            // 节目换档显示为分钟级，10s 容差不影响观感。
+            timer.tolerance = 10
             // common 模式：窗口滚动/拖拽事件追踪期间也能按时触发。
             RunLoop.main.add(timer, forMode: .common)
             programTimer = timer
@@ -455,11 +466,17 @@ final class RadioStore: ObservableObject {
             }
             subs[idx].lastRefresh = Date()
             subs[idx].status = "ok"
-            lastMessage = "「\(subs[idx].name)」更新完成，共 \(parsed.stations.count) 个电台"
+            let sourceName = subs[idx].name
+            let stationCount = parsed.stations.count
+            lastMessage = "「\(sourceName)」更新完成，共 \(stationCount) 个电台"
+            AppLog.refresh.info("「\(sourceName, privacy: .public)」更新完成：\(stationCount, privacy: .public) 个电台")
         } catch {
             subs[idx].status = "error"
             subs[idx].error = error.localizedDescription
-            lastMessage = "订阅失败：\(error.localizedDescription)"
+            let sourceName = subs[idx].name
+            let reason = error.localizedDescription
+            lastMessage = "订阅失败：\(reason)"
+            AppLog.refresh.error("「\(sourceName, privacy: .public)」更新失败：\(reason, privacy: .public)")
         }
         save()
     }
@@ -717,6 +734,7 @@ final class RadioStore: ObservableObject {
         }
         favoritesUpdatedAt = Date()
         save()
+        reindexSpotlight()
     }
 
     /// 广播页「收藏」：按收藏顺序映射到当前电台，过滤已不在列表的台。
@@ -732,6 +750,7 @@ final class RadioStore: ObservableObject {
         favorites.swapAt(idx, target)
         favoritesUpdatedAt = Date()
         save()
+        reindexSpotlight()
     }
 
     /// 移除指定收藏（管理窗口使用）；与取消收藏不同，按 id 直接删除，避免索引歧义。
@@ -739,6 +758,16 @@ final class RadioStore: ObservableObject {
         favorites.removeAll { $0 == id }
         favoritesUpdatedAt = Date()
         save()
+        reindexSpotlight()
+    }
+
+    /// 重建聚焦搜索索引（收藏/最近/常听）。启动与收藏变更时调用；播放历史变化不即时重建，
+    /// 下次启动或收藏变动时自然刷新，避免每次切台都写 CoreSpotlight。
+    func reindexSpotlight() {
+        SpotlightIndexer.update(
+            favorites: favoriteStations(60),
+            recent: recentStations(60),
+            frequent: frequentStations(60))
     }
 
     // MARK: 发现页
@@ -774,22 +803,32 @@ final class RadioStore: ObservableObject {
     /// 发现页每个分段最多展示的电台数。
     private static let discoverMaxPerSection = 20
 
+    /// 「即将播出」只收录未来该时间窗内开始的下一档，避免明天甚至几天后的节目长期占据板块。
+    private static let discoverUpcomingHorizon: TimeInterval = 3 * 3600
+
     /// 发现页「正在直播 / 即将播出」两段：单次遍历全部电台同时归类，避免两段各扫一遍；
     /// 结果按数据版本号缓存，TTL 兜底时间边界，body 重算（切台/悬停）时直接复用。
+    /// - Note: 两段不互斥——正在播当前档的台，只要未来窗口内还有下一档，也会进入「即将播出」，
+    ///   因此同一电台可能同时出现在两段；深夜日表结束、无后续档时该段自然为空。
     func discoverSections() -> (live: [StationEPG], upcoming: [StationEPG]) {
+        let now = Date()
         if let cached = cachedDiscover, cached.version == discoverVersion,
-           Date().timeIntervalSince(cached.date) < Self.discoverCacheTTL {
+           now.timeIntervalSince(cached.date) < Self.discoverCacheTTL {
             return (cached.live, cached.upcoming)
         }
         preloadRemoteEPG(for: stations)
+        let horizon = now.addingTimeInterval(Self.discoverUpcomingHorizon)
         var live: [StationEPG] = []
         var upcoming: [StationEPG] = []
         for s in stations {
             let c = currentNext(for: s)
             if let cur = c.cur, cur.start != nil {
                 live.append(StationEPG(id: s.id, station: s, cur: c.cur, next: c.next))
-            } else if let next = c.next, next.start != nil {
-                upcoming.append(StationEPG(id: s.id, station: s, cur: c.cur, next: c.next))
+            }
+            // 按“下一档”维度收录：不要求当前无在播档；仅保留未来 3 小时内开始的节目。
+            if let next = c.next, let nextStart = next.start,
+               nextStart > now, nextStart <= horizon {
+                upcoming.append(StationEPG(id: s.id, station: s, cur: c.cur, next: next))
             }
         }
         live.sort { $0.cur!.start! > $1.cur!.start! }

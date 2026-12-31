@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import AVKit
 
 // MARK: - 侧边栏导航
 
@@ -696,6 +697,9 @@ struct StationGridCard: View {
             } label: {
                 Label(isFav ? "取消收藏" : "添加收藏", systemImage: isFav ? "star.fill" : "star")
             }
+            ShareLink(item: "\(station.name)\n\(station.url)") {
+                Label("分享电台", systemImage: "square.and.arrow.up")
+            }
         }
     }
 }
@@ -831,10 +835,6 @@ struct PlayerBar: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 6) {
-                Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
-                Slider(value: $player.volume, in: 0...1).frame(width: 90)
-            }
             Button { player.toggle() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 20, weight: .semibold))
@@ -842,6 +842,13 @@ struct PlayerBar: View {
             }
             .buttonStyle(.plain)
             .focusable(false)
+            HStack(spacing: 6) {
+                Image(systemName: "speaker.wave.2.fill").foregroundStyle(.secondary)
+                Slider(value: $player.volume, in: 0...1).frame(width: 90)
+            }
+            RoutePickerButton()
+                .frame(width: 20, height: 20)
+                .help("选择音频输出设备")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -849,6 +856,18 @@ struct PlayerBar: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
+}
+
+/// 系统 AirPlay / 音频输出路由选择按钮（蓝牙、HomePod、外接音箱等）。
+struct RoutePickerButton: NSViewRepresentable {
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        // 去掉按钮边框，与播放栏其他 plain 图标按钮一致；图标用系统模板色，自动适配深浅色。
+        view.isRoutePickerButtonBordered = false
+        return view
+    }
+
+    func updateNSView(_ nsView: AVRoutePickerView, context: Context) {}
 }
 
 // MARK: - 订阅源行
@@ -1072,6 +1091,13 @@ struct FavoriteManageSheet: View {
             }
             .navigationTitle("管理收藏")
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { exportFavorites() } label: {
+                        Label("导出收藏", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(store.favorites.isEmpty)
+                    .help("导出为 M3U 播放列表")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                         .keyboardShortcut(.defaultAction)
@@ -1079,6 +1105,48 @@ struct FavoriteManageSheet: View {
             }
         }
         .frame(width: 480, height: 520)
+    }
+
+    /// 把当前收藏按顺序导出为 M3U 文件（含台标/分组属性），供其他播放器或备份使用。
+    private func exportFavorites() {
+        let text = M3UPlaylist.build(from: store.favoriteStations())
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "m3u") ?? .audio]
+        panel.nameFieldStringValue = "少年先生的电台-收藏.m3u"
+        panel.canCreateDirectories = true
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                AppLog.refresh.info("收藏已导出：\(url.lastPathComponent, privacy: .public)")
+            } catch {
+                AppLog.refresh.error("导出收藏失败：\(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+}
+
+/// 生成兼容常见播放器的 M3U 文本。
+enum M3UPlaylist {
+    static func build(from stations: [RadioStation]) -> String {
+        func escape(_ s: String) -> String {
+            s.replacingOccurrences(of: "\"", with: "'")
+             .replacingOccurrences(of: "\n", with: " ")
+             .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var lines = ["#EXTM3U"]
+        for s in stations {
+            var attrs = ""
+            let tvgId = escape(s.tvgId)
+            let logo = escape(s.logo)
+            let group = escape(s.group)
+            if !tvgId.isEmpty { attrs += " tvg-id=\"\(tvgId)\"" }
+            if !logo.isEmpty { attrs += " tvg-logo=\"\(logo)\"" }
+            if !group.isEmpty { attrs += " group-title=\"\(group)\"" }
+            lines.append("#EXTINF:-1\(attrs),\(escape(s.name))")
+            lines.append(s.url)
+        }
+        return lines.joined(separator: "\n") + "\n"
     }
 }
 

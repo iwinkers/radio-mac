@@ -1,10 +1,154 @@
 import SwiftUI
 import AppKit
+import OSLog
+import MetricKit
+import ServiceManagement
+import CoreSpotlight
+import UniformTypeIdentifiers
+
+/// 全 App 分类日志：播放自愈、iCloud 合并、订阅刷新、网络/路由、生命周期与系统指标。
+/// 用 Logger 而非 print，可在“控制台”App 按 subsystem/category 过滤，且默认不做高频落盘。
+enum AppLog {
+    static let playback = Logger(subsystem: "com.youngmister.radio", category: "playback")
+    static let sync = Logger(subsystem: "com.youngmister.radio", category: "sync")
+    static let refresh = Logger(subsystem: "com.youngmister.radio", category: "refresh")
+    static let network = Logger(subsystem: "com.youngmister.radio", category: "network")
+    static let lifecycle = Logger(subsystem: "com.youngmister.radio", category: "lifecycle")
+    static let metrics = Logger(subsystem: "com.youngmister.radio", category: "metrics")
+}
+
+/// 接收系统聚合的 MetricKit 能耗/CPU/卡顿/崩溃报告并落盘，供“后台耗电高”类问题事后取证。
+/// 系统约每天最多投递一次，且调试态可能不投递；仅本地保存，不做任何网络上报。
+final class MetricsReporter: NSObject, MXMetricManagerSubscriber {
+    static let shared = MetricsReporter()
+    private let retainCount = 20
+
+    private var directory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("电台/metrics", isDirectory: true)
+    }
+
+    func start() {
+        MXMetricManager.shared.add(self)
+        AppLog.metrics.info("MetricKit 订阅已注册")
+    }
+
+    func didReceive(_ payloads: [MXMetricPayload]) {
+        for payload in payloads {
+            persist(payload.jsonRepresentation(), prefix: "metric")
+        }
+    }
+
+    func didReceive(_ diagnostics: [MXDiagnosticPayload]) {
+        for payload in diagnostics {
+            persist(payload.jsonRepresentation(), prefix: "diagnostic")
+        }
+    }
+
+    private func persist(_ data: Data, prefix: String) {
+        let dir = directory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyyMMdd-HHmmss"
+        let url = dir.appendingPathComponent("\(prefix)-\(stamp.string(from: Date())).json")
+        do {
+            try data.write(to: url, options: .atomic)
+            AppLog.metrics.notice("已保存系统报告 \(url.lastPathComponent, privacy: .public)（\(data.count) 字节）")
+        } catch {
+            AppLog.metrics.error("保存系统报告失败：\(error.localizedDescription, privacy: .public)")
+        }
+        cleanup(dir)
+    }
+
+    /// 仅保留最近若干份，避免长期使用后堆积。
+    private func cleanup(_ dir: URL) {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let sorted = files.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da > db
+        }
+        for old in sorted.dropFirst(retainCount) {
+            try? FileManager.default.removeItem(at: old)
+        }
+    }
+}
+
+/// 启动相关偏好：是否在 App 启动时自动续播上次在播的电台（默认关）。
+enum LaunchPreferences {
+    static let autoResumeKey = "autoResumeOnLaunch"
+    static var autoResume: Bool { UserDefaults.standard.bool(forKey: autoResumeKey) }
+}
+
+/// 开机自启（登录项）：菜单栏常驻形态使用 SMAppService 注册主 App，无需辅助功能权限。
+enum LoginItem {
+    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+
+    @discardableResult
+    static func setEnabled(_ on: Bool) -> Bool {
+        do {
+            if on {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            AppLog.lifecycle.notice("开机自启已\(on ? "开启" : "关闭")")
+            return true
+        } catch {
+            AppLog.lifecycle.error("设置开机自启失败：\(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+}
+
+/// 聚焦搜索索引：只收录收藏/最近/常听（去重后最多 60 条），不全量索引数千个电台。
+/// 点击结果通过 CSSearchableItemActionType 回到 App 播放。
+enum SpotlightIndexer {
+    static let domainIdentifier = "com.youngmister.radio.stations"
+    private static let idPrefix = "radio-station-"
+    private static let maxItems = 60
+
+    static func update(favorites: [RadioStation], recent: [RadioStation], frequent: [RadioStation]) {
+        var seen = Set<String>()
+        var ordered: [RadioStation] = []
+        for station in favorites + recent + frequent where seen.insert(station.id).inserted {
+            ordered.append(station)
+        }
+
+        let items = ordered.prefix(maxItems).map { station -> CSSearchableItem in
+            let attributes = CSSearchableItemAttributeSet(contentType: .audio)
+            attributes.title = station.name
+            let detail = [station.group, station.codec]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
+            attributes.contentDescription = detail.isEmpty ? "网络电台" : detail
+            return CSSearchableItem(
+                uniqueIdentifier: idPrefix + station.id,
+                domainIdentifier: domainIdentifier,
+                attributeSet: attributes)
+        }
+
+        let index = CSSearchableIndex.default()
+        // 先清空本 App 的电台域再重建，确保取消收藏/历史淘汰的条目不会残留。
+        index.deleteSearchableItems(withDomainIdentifiers: [domainIdentifier]) { _ in
+            index.indexSearchableItems(items) { error in
+                if let error {
+                    AppLog.lifecycle.error("聚焦索引写入失败：\(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+    }
+
+    static func stationID(fromActivityIdentifier identifier: String) -> String? {
+        guard identifier.hasPrefix(idPrefix) else { return nil }
+        return String(identifier.dropFirst(idPrefix.count))
+    }
+}
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.16.36"
+    private let appVersion = "1.16.39"
 
     private static let frameKey = "mainWindowFrame"
 
@@ -38,6 +182,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applyDockPreference()
         NSApp.activate(ignoringOtherApps: true)
 
+        MetricsReporter.shared.start()
+        AppLog.lifecycle.notice("电台启动 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?", privacy: .public)")
+
+        // 自动续播必须在 reconcile 清掉残留在播标记之前，读取上次退出时是否真的在播放。
+        let resumeRequested = LaunchPreferences.autoResume && PlaybackStore.load().isPlaying
+
         PlaybackStore.reconcile()
 
         // 回填上次选中台到播放器内存（不自动起播），使重启后 current 与快照一致，
@@ -45,6 +195,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let pid = PlaybackStore.load().currentId,
            let st = RadioStore.shared.stations.first(where: { $0.id == pid }) {
             PlayerManager.shared.current = st
+            if resumeRequested {
+                // 稍等音频会话与网络栈就绪，避免启动瞬间建连失败。
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    guard PlayerManager.shared.current?.id == st.id,
+                          !PlayerManager.shared.isPlaying else { return }
+                    PlayerManager.shared.play(st)
+                }
+            }
         }
 
         buildMainMenu()
@@ -70,6 +229,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Updater.shared.checkForUpdates(interactive: false)
             }
         }
+
+        // 启动后建立一次聚焦索引（收藏/最近/常听）；收藏变更时由 Store 增量重建。
+        RadioStore.shared.reindexSpotlight()
+    }
+
+    /// 聚焦搜索结果点击：按索引项里的电台 id 直接起播。
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == CSSearchableItemActionType,
+              let identifier = userActivity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+              let stationId = SpotlightIndexer.stationID(fromActivityIdentifier: identifier),
+              let station = RadioStore.shared.stations.first(where: { $0.id == stationId }) else {
+            return false
+        }
+        applyDockPreference()
+        NSApp.activate(ignoringOtherApps: true)
+        PlayerManager.shared.play(station)
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -94,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 退出前主动落盘一次
     func applicationWillTerminate(_ notification: Notification) {
+        AppLog.lifecycle.notice("电台退出")
         saveMainWindowFrame()
         PlayerManager.shared.flushVolume()
         RadioStore.shared.setProgramRefreshActive(false)

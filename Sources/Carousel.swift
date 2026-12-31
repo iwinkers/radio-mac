@@ -83,10 +83,15 @@ final class DraggableScrollView: NSScrollView {
 
         switch event.type {
         case .leftMouseDown:
-            if bounds.contains(loc) {
+            // 不能只按几何 bounds 判断：底部悬浮播放栏（音量滑杆等）会压在轮播区域上，
+            // 其坐标仍落在 bounds 内。必须确认最深命中视图属于本滚动视图子树，
+            // 否则拖音量/点播放键时会同时带动背景轮播横向滚动。
+            if bounds.contains(loc), isHitInside(event) {
                 dragging = true
                 panStartX = loc.x
                 originStartX = contentView.bounds.origin.x
+            } else {
+                dragging = false
             }
         case .leftMouseDragged:
             guard dragging, let doc = documentView else { return }
@@ -100,6 +105,14 @@ final class DraggableScrollView: NSScrollView {
         default:
             break
         }
+    }
+
+    /// 窗口坐标处的最深命中视图是否为本 NSScrollView 自身或其文档子树。
+    private func isHitInside(_ event: NSEvent) -> Bool {
+        guard let window, let hit = window.contentView?.hitTest(event.locationInWindow) else {
+            return false
+        }
+        return hit === self || hit.isDescendant(of: self)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {

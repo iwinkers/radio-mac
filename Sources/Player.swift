@@ -1,6 +1,11 @@
 import AVFoundation
 import SwiftUI
 import CryptoKit
+import MediaPlayer
+import Combine
+import CoreAudio
+import Network
+import AppKit
 
 @MainActor
 final class PlayerManager: ObservableObject {
@@ -33,11 +38,89 @@ final class PlayerManager: ObservableObject {
     private var idleReleaseTask: Task<Void, Never>?
     /// 音量滑杆连续拖动时的尾部落盘任务，避免每一帧都写 playback.json。
     private var volumeSaveTask: Task<Void, Never>?
+    /// 订阅 current / isPlaying，统一把状态同步到系统“正在播放”，避免各播放分支漏更新。
+    private var cancellables = Set<AnyCancellable>()
+    /// 音频输出设备（蓝牙耳机/外接音箱）断开监听。
+    private let routeMonitor = AudioRouteMonitor()
+    /// 网络从断开恢复监听。
+    private let networkMonitor = NetworkReachability()
+    /// 最近一次“播放失败”时间；仅在短时间内网络恢复才自动续播，避免断网很久后突然出声。
+    private var lastFailureDate: Date?
+    /// 失败后允许网络恢复自动重连的时间窗（秒）。
+    private static let networkResumeWindow: TimeInterval = 120
 
     private init() {
         // 恢复上次音量；旧版本无该字段时回退默认 0.9。init 中赋值不触发 didSet。
         let saved = PlaybackStore.load().volume
         _volume = Published(initialValue: Float(saved ?? 0.9))
+
+        Publishers.CombineLatest($current, $isPlaying)
+            .receive(on: RunLoop.main)
+            .sink { station, playing in
+                NowPlayingController.shared.sync(station: station, isPlaying: playing)
+            }
+            .store(in: &cancellables)
+
+        startContinuityMonitors()
+    }
+
+    // MARK: - 播放连续性（设备断开 / 系统唤醒 / 网络恢复）
+
+    private func startContinuityMonitors() {
+        routeMonitor.onOutputRemoved = { [weak self] in
+            Task { @MainActor in self?.handleOutputDeviceRemoved() }
+        }
+        routeMonitor.start()
+
+        networkMonitor.onRecovered = { [weak self] in
+            Task { @MainActor in self?.handleNetworkRecovered() }
+        }
+        networkMonitor.start()
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handleSystemWake() }
+        }
+    }
+
+    /// 旧输出设备消失（蓝牙关机/拔出）导致系统切回扬声器时自动暂停；
+    /// 用户主动切换到另一台仍存活的设备不触发（由 AudioRouteMonitor 过滤）。
+    private func handleOutputDeviceRemoved() {
+        guard isPlaying else { return }
+        AppLog.playback.notice("音频输出设备已断开，自动暂停")
+        toggle()
+    }
+
+    /// 系统睡眠唤醒后直播连接通常已失效：短暂等待网络/音频栈恢复，再按真实状态重建。
+    private func handleSystemWake() {
+        guard isPlaying, current != nil else { return }
+        AppLog.playback.notice("系统唤醒，准备校验直播连接")
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, isPlaying, let player else { return }
+            let itemFailed = player.currentItem?.status == .failed
+            let bufferEmpty = player.currentItem?.isPlaybackBufferEmpty ?? true
+            if itemFailed || (player.rate == 0 && bufferEmpty) {
+                AppLog.playback.notice("唤醒后直播连接未恢复，重建播放项")
+                retryCount = 0
+                retryPlay()
+            } else {
+                syncWithActualState()
+            }
+        }
+    }
+
+    /// 断网导致的失败在短时间内恢复网络时自动重连一次；用户主动暂停/停止或超时后不自动起播。
+    private func handleNetworkRecovered() {
+        guard let failedAt = lastFailureDate,
+              !isPlaying,
+              let station = current,
+              Date().timeIntervalSince(failedAt) <= Self.networkResumeWindow else { return }
+        AppLog.playback.notice("网络在失败后短时间内恢复，自动重连")
+        lastFailureDate = nil
+        retryCount = 0
+        play(station)
     }
 
     /// 退出前同步保存一次音量（取消防抖等待）。
@@ -80,6 +163,7 @@ final class PlayerManager: ObservableObject {
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
+        AppLog.playback.info("暂停超过 \(Self.idleReleaseDelay, privacy: .public)s，释放直播连接与解码资源")
         // 播放状态在暂停时已落盘为 false，这里只释放进程内资源，不再写盘/刷新 Widget。
     }
 
@@ -90,12 +174,14 @@ final class PlayerManager: ObservableObject {
             return
         }
         retryCount = 0
+        lastFailureDate = nil
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         player.volume = volume
         self.player = player
         current = station
         error = nil
+        AppLog.playback.info("起播：\(station.name, privacy: .public)")
 
         observe(item: item)
         player.play()
@@ -129,8 +215,10 @@ final class PlayerManager: ObservableObject {
                 guard let self else { return }
                 if item.status == .failed {
                     self.cancelStallCheck()
+                    AppLog.playback.error("播放项失败：\(item.error?.localizedDescription ?? "未知错误", privacy: .public)")
                     if self.retryCount < 1 {
                         self.retryCount += 1
+                        AppLog.playback.notice("第 \(self.retryCount) 次自动重建播放项")
                         self.retryPlay()
                     } else {
                         self.error = "播放失败，电台源可能不可用"
@@ -140,8 +228,11 @@ final class PlayerManager: ObservableObject {
                     self.error = nil
                     // 新播放项成功就绪后恢复自动重试预算：否则一次卡顿重试后 retryCount 永久为 1，
                     // 长时间收听中再次断流将无法自愈。
-                    if item.status == .readyToPlay, self.retryCount != 0 {
-                        self.retryCount = 0
+                    if item.status == .readyToPlay {
+                        if self.retryCount != 0 {
+                            self.retryCount = 0
+                        }
+                        self.lastFailureDate = nil
                     }
                 }
             }
@@ -166,6 +257,7 @@ final class PlayerManager: ObservableObject {
                 guard let self, self.isPlaying, self.retryCount < 1 else { return }
                 if item.isPlaybackBufferEmpty || self.player?.rate == 0 {
                     self.retryCount += 1
+                    AppLog.playback.notice("缓冲卡死 \(Self.stallTimeout, privacy: .public)s，重建播放项")
                     self.retryPlay()
                 }
             }
@@ -197,7 +289,9 @@ final class PlayerManager: ObservableObject {
     /// 播放失败/断流后把内存与快照回落为未播放，避免 Widget 残留暂停按钮。
     private func markPlaybackFailed() {
         isPlaying = false
+        lastFailureDate = Date()
         cancelIdleRelease()
+        AppLog.playback.error("播放失败并停止，等待手动重试或短时间内网络恢复")
         PlaybackStore.save(currentId: current?.id, isPlaying: false)
     }
 
@@ -224,7 +318,7 @@ final class PlayerManager: ObservableObject {
     }
 
     /// 读取本地台标缓存原图，用于计算按钮主色；在后台线程调用。
-    private nonisolated static func logoData(_ station: RadioStation) -> Data? {
+    fileprivate nonisolated static func logoData(_ station: RadioStation) -> Data? {
         let key = station.logo.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty, let url = URL(string: key) else { return nil }
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
@@ -235,13 +329,17 @@ final class PlayerManager: ObservableObject {
     }
 
     func toggle() {
+        // 用户/系统媒体命令主动切换播放状态，作废“等待网络恢复自动重连”。
+        lastFailureDate = nil
         if let player {
             if isPlaying {
                 player.pause()
                 isPlaying = false
+                AppLog.playback.debug("暂停")
             } else {
                 player.play()
                 isPlaying = true
+                AppLog.playback.debug("继续播放")
             }
             PlaybackStore.save(currentId: current?.id, isPlaying: isPlaying)
             if isPlaying { cancelIdleRelease() } else { scheduleIdleRelease() }
@@ -256,6 +354,7 @@ final class PlayerManager: ObservableObject {
 
     func stop() {
         cancelIdleRelease()
+        lastFailureDate = nil
         statusObs?.invalidate()
         statusObs = nil
         stallObs?.invalidate()
@@ -268,5 +367,226 @@ final class PlayerManager: ObservableObject {
         // 停止时保留最近收听的电台 id（仅置为未播放），避免 Widget 丢失当前台展示。
         let prevId = PlaybackStore.load().currentId
         PlaybackStore.save(currentId: prevId, isPlaying: false)
+    }
+}
+
+// MARK: - 系统“正在播放”（控制中心 / 锁屏 / 媒体键 / 耳机线控）
+
+/// 把当前直播台信息与播放状态写入 MPNowPlayingInfoCenter，并接管 MPRemoteCommandCenter。
+/// 上一台/下一台按收藏顺序循环切换；收藏少于 2 个时禁用切换键。
+@MainActor
+final class NowPlayingController {
+    static let shared = NowPlayingController()
+
+    private let infoCenter = MPNowPlayingInfoCenter.default()
+    private let commands = MPRemoteCommandCenter.shared()
+    /// 当前信息字典；台标异步读盘到达后仅替换封面再整体写回。
+    private var info: [String: Any] = [:]
+    /// 当前展示的电台 id，用于丢弃切台后才返回的旧台标。
+    private var displayedId: String?
+
+    private init() {
+        let c = commands
+        c.playCommand.isEnabled = true
+        c.pauseCommand.isEnabled = true
+        c.togglePlayPauseCommand.isEnabled = true
+        c.stopCommand.isEnabled = true
+        c.nextTrackCommand.isEnabled = true
+        c.previousTrackCommand.isEnabled = true
+
+        c.playCommand.addTarget { _ in
+            Task { @MainActor in
+                let player = PlayerManager.shared
+                if !player.isPlaying { player.toggle() }
+            }
+            return .success
+        }
+        c.pauseCommand.addTarget { _ in
+            Task { @MainActor in
+                let player = PlayerManager.shared
+                if player.isPlaying { player.toggle() }
+            }
+            return .success
+        }
+        c.togglePlayPauseCommand.addTarget { _ in
+            Task { @MainActor in PlayerManager.shared.toggle() }
+            return .success
+        }
+        c.stopCommand.addTarget { _ in
+            Task { @MainActor in PlayerManager.shared.stop() }
+            return .success
+        }
+        c.nextTrackCommand.addTarget { _ in
+            Task { @MainActor in NowPlayingController.shared.skip(forward: true) }
+            return .success
+        }
+        c.previousTrackCommand.addTarget { _ in
+            Task { @MainActor in NowPlayingController.shared.skip(forward: false) }
+            return .success
+        }
+    }
+
+    /// 由 PlayerManager 的 current/isPlaying 订阅统一调用。
+    func sync(station: RadioStation?, isPlaying: Bool) {
+        guard let station else {
+            displayedId = nil
+            info = [:]
+            infoCenter.nowPlayingInfo = nil
+            infoCenter.playbackState = .stopped
+            updateSkipAvailability()
+            return
+        }
+
+        displayedId = station.id
+        var data: [String: Any] = [:]
+        data[MPMediaItemPropertyTitle] = station.name
+        data[MPMediaItemPropertyArtist] = subtitle(for: station)
+        // 直播流：不提供时长与进度，控制中心不显示可拖动进度条。
+        data[MPNowPlayingInfoPropertyIsLiveStream] = true
+        data[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        if let image = LogoCache.shared.cachedImage(for: station.logo) {
+            data[MPMediaItemPropertyArtwork] = artwork(image)
+        }
+        info = data
+        infoCenter.nowPlayingInfo = data
+        infoCenter.playbackState = isPlaying ? .playing : .paused
+        updateSkipAvailability()
+        loadArtworkIfNeeded(for: station)
+    }
+
+    /// 副标题优先显示当前节目名，无节目单时回退到分组/“网络直播”。
+    private func subtitle(for station: RadioStation) -> String {
+        if let title = RadioStore.shared.currentNext(for: station).cur?.title
+            .trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            return title
+        }
+        let group = station.group.trimmingCharacters(in: .whitespacesAndNewlines)
+        return group.isEmpty ? "网络直播" : group
+    }
+
+    /// 内存没有台标时后台读磁盘降采样图，完成后补刷封面；切台后旧结果丢弃。
+    private func loadArtworkIfNeeded(for station: RadioStation) {
+        guard LogoCache.shared.cachedImage(for: station.logo) == nil else { return }
+        Task.detached {
+            let data = PlayerManager.logoData(station)
+            await MainActor.run { [weak self] in
+                guard let self, self.displayedId == station.id,
+                      let data, let image = NSImage(data: data) else { return }
+                self.info[MPMediaItemPropertyArtwork] = self.artwork(image)
+                self.infoCenter.nowPlayingInfo = self.info
+            }
+        }
+    }
+
+    private func artwork(_ image: NSImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+
+    /// 上一台/下一台在收藏顺序中循环；当前台不在收藏时，前进到首项/末项。
+    private func skip(forward: Bool) {
+        let favorites = RadioStore.shared.favoriteStations()
+        guard favorites.count >= 2 else { return }
+        let currentId = PlayerManager.shared.current?.id
+        let target: RadioStation
+        if let index = favorites.firstIndex(where: { $0.id == currentId }) {
+            let count = favorites.count
+            let moved = forward ? (index + 1) % count : (index - 1 + count) % count
+            target = favorites[moved]
+        } else {
+            target = forward ? favorites[0] : favorites[favorites.count - 1]
+        }
+        PlayerManager.shared.play(target)
+    }
+
+    private func updateSkipAvailability() {
+        let canSkip = RadioStore.shared.favoriteStations().count >= 2
+        commands.nextTrackCommand.isEnabled = canSkip
+        commands.previousTrackCommand.isEnabled = canSkip
+    }
+}
+
+// MARK: - 音频输出设备断开监听
+
+/// 监听系统默认输出设备变化。仅当旧设备已不存在（蓝牙关机/拔出）时判定为“被动断开”，
+/// 用户主动切换到另一台仍存活的设备不打断播放（AVPlayer 会自行跟随新设备）。
+fileprivate final class AudioRouteMonitor {
+    var onOutputRemoved: (() -> Void)?
+    private var defaultDevice: AudioDeviceID = kAudioObjectUnknown
+
+    func start() {
+        defaultDevice = Self.defaultOutputDevice()
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        let status = AudioObjectAddPropertyListener(
+            AudioObjectID(kAudioObjectSystemObject), &address, Self.listener,
+            Unmanaged.passUnretained(self).toOpaque())
+        if status != noErr {
+            AppLog.playback.error("注册音频路由监听失败：OSStatus \(status, privacy: .public)")
+        }
+    }
+
+    private static let listener: AudioObjectPropertyListenerProc = { _, _, _, userData in
+        guard let userData else { return noErr }
+        let monitor = Unmanaged<AudioRouteMonitor>.fromOpaque(userData).takeUnretainedValue()
+        let oldDevice = monitor.defaultDevice
+        let newDevice = defaultOutputDevice()
+        monitor.defaultDevice = newDevice
+        if oldDevice != kAudioObjectUnknown, newDevice != oldDevice, !isAlive(oldDevice) {
+            AppLog.playback.notice("输出设备已移除：\(oldDevice) → \(newDevice)")
+            DispatchQueue.main.async { monitor.onOutputRemoved?() }
+        }
+        return noErr
+    }
+
+    private static func defaultOutputDevice() -> AudioDeviceID {
+        var device = kAudioObjectUnknown
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
+        return status == noErr ? device : kAudioObjectUnknown
+    }
+
+    /// 查询设备是否仍存活；设备已拔出时该查询会失败，按“不存活”处理。
+    private static func isAlive(_ device: AudioDeviceID) -> Bool {
+        var alive: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsAlive,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        let status = AudioObjectGetPropertyData(device, &address, 0, nil, &size, &alive)
+        return status == noErr && alive != 0
+    }
+}
+
+// MARK: - 网络恢复监听
+
+/// 仅在路径由不可用翻转为可用时回调，用于断网失败后的短时间自动重连；不做周期性探测。
+fileprivate final class NetworkReachability {
+    var onRecovered: (() -> Void)?
+    private let monitor = NWPathMonitor()
+    private let queue = DispatchQueue(label: "com.youngmister.radio.network")
+    private var isSatisfied = true
+
+    func start() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            let satisfied = path.status == .satisfied
+            let recovered = satisfied && !self.isSatisfied
+            self.isSatisfied = satisfied
+            if recovered {
+                AppLog.network.notice("网络已恢复")
+                DispatchQueue.main.async { self.onRecovered?() }
+            } else if !satisfied {
+                AppLog.network.notice("网络不可用")
+            }
+        }
+        monitor.start(queue: queue)
     }
 }

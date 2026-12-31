@@ -116,6 +116,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         dockItem.state = UserDefaults.standard.bool(forKey: Self.hideDockKey) ? .on : .off
         menu.addItem(dockItem)
 
+        let loginItem = makeItem("开机自动启动", #selector(toggleLoginItem))
+        loginItem.state = LoginItem.isEnabled ? .on : .off
+        menu.addItem(loginItem)
+
+        let resumeItem = makeItem("启动后继续播放", #selector(toggleAutoResume))
+        resumeItem.state = UserDefaults.standard.bool(forKey: LaunchPreferences.autoResumeKey) ? .on : .off
+        menu.addItem(resumeItem)
+
         menu.addItem(makeItem("检查更新…", #selector(checkUpdate)))
         let autoItem = makeItem("自动更新", #selector(toggleAutoUpdate))
         autoItem.state = Updater.shared.autoUpdate ? .on : .off
@@ -266,6 +274,25 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func checkUpdate() {
         Updater.shared.checkForUpdates(interactive: true)
+    }
+
+    @objc private func toggleLoginItem(_ sender: NSMenuItem) {
+        let turnOn = sender.state != .on
+        guard LoginItem.setEnabled(turnOn) else {
+            let alert = NSAlert()
+            alert.messageText = turnOn ? "未能开启开机自动启动" : "未能关闭开机自动启动"
+            alert.informativeText = "可在“系统设置 → 通用 → 登录项与扩展”中手动调整本 App 的登录项。"
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "好")
+            alert.runModal()
+            return
+        }
+        // 菜单关闭后下次打开会按 SMAppService 真实状态重建勾选。
+    }
+
+    @objc private func toggleAutoResume() {
+        let next = !UserDefaults.standard.bool(forKey: LaunchPreferences.autoResumeKey)
+        UserDefaults.standard.set(next, forKey: LaunchPreferences.autoResumeKey)
     }
 
     @objc private func toggleAutoUpdate() {

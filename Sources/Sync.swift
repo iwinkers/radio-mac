@@ -84,8 +84,10 @@ final class CloudSync: ObservableObject {
             try data.write(to: file, options: .atomic)
             lastSync = Date()
             state = .synced(lastSync!)
+            AppLog.sync.debug("已推送快照：订阅 \(subs.count, privacy: .public) 个，收藏 \(favorites.count, privacy: .public) 个")
         } catch {
             state = .error(error.localizedDescription)
+            AppLog.sync.error("推送 iCloud 快照失败：\(error.localizedDescription, privacy: .public)")
         }
     }
 
