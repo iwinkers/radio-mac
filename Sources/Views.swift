@@ -347,16 +347,19 @@ struct BrandIcon: View {
 
     // 品牌图只从 bundle 读取解码一次并按深浅色缓存：侧边栏会因搜索输入、切页、
     // 播放状态变化频繁重建，不能在每次 body 计算时同步读盘解码同一张 PNG。
-    private static let lightImage = loadBundleImage(named: "AppIconLight")
-    private static let darkImage = loadBundleImage(named: "AppIconDark")
+    // 统一裁掉素材四周透明边距，保证不同内边距的图标都铺满同一品牌框。
+    private static let lightImage = loadBundleImage(named: "AppIconLight")?.trimmingTransparentBorder()
+    private static let darkImage = loadBundleImage(named: "AppIconDark")?.trimmingTransparentBorder()
 
     private static func loadBundleImage(named name: String) -> NSImage? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "png") else { return nil }
         return NSImage(contentsOf: url)
     }
 
+    private static let fallbackTrimmed = NSApp.applicationIconImage?.trimmingTransparentBorder()
+
     private var image: NSImage? {
-        (colorScheme == .dark ? Self.darkImage : Self.lightImage) ?? NSApp.applicationIconImage
+        (colorScheme == .dark ? Self.darkImage : Self.lightImage) ?? Self.fallbackTrimmed
     }
 
     var body: some View {
@@ -366,6 +369,38 @@ struct BrandIcon: View {
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
+    }
+}
+
+private extension NSImage {
+    /// 裁掉四周完全透明的边距，使不透明内容紧贴显示框；扫不到内容或无 alpha 时原样返回。
+    func trimmingTransparentBorder() -> NSImage {
+        guard let cg = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return self }
+        let w = cg.width, h = cg.height
+        guard w > 0, h > 0,
+              let provider = cg.dataProvider,
+              let data = provider.data,
+              let base = CFDataGetBytePtr(data) else { return self }
+        let bpp = cg.bitsPerPixel / 8
+        let stride = cg.bytesPerRow
+        let hasAlpha = cg.bitsPerPixel > 24
+        var minX = w, minY = h, maxX = -1, maxY = -1
+        for y in 0..<h {
+            let row = base.advanced(by: y * stride)
+            for x in 0..<w {
+                let px = row.advanced(by: x * bpp)
+                let alpha: UInt8 = hasAlpha ? px[bpp - 1] : 255
+                if alpha > 8 {
+                    minX = min(minX, x); maxX = max(maxX, x)
+                    minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return self }
+        // CGImage 坐标系原点在左下，需把顶部扫描结果换算回去
+        let crop = CGRect(x: minX, y: h - maxY - 1, width: maxX - minX + 1, height: maxY - minY + 1)
+        guard let cropped = cg.cropping(to: crop) else { return self }
+        return NSImage(cgImage: cropped, size: NSSize(width: cropped.width, height: cropped.height))
     }
 }
 
