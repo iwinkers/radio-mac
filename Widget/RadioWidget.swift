@@ -138,10 +138,12 @@ struct RadioWidgetView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if data.timerActive {
+            if data.timerActive, let end = data.timerEnd {
                 HStack(spacing: 6) {
                     Image(systemName: "clock.fill")
-                    Text("定时 \(data.timerRemainingText)")
+                    Text("定时")
+                    // 系统样式倒计时：Widget 进程按真实时间自动刷新剩余，无需主 App 逐秒 reload。
+                    Text(timerInterval: data.referenceDate...end, countsDown: true)
                     Spacer()
                 }
                 .font(.caption)

@@ -154,12 +154,11 @@ struct WidgetData {
         return d > referenceDate.timeIntervalSince1970
     }
 
-    /// 定时剩余 mm:ss（按时间线条目参考时间计算）。
-    var timerRemainingText: String {
-        guard timerActive, let d = playback?.timerDeadline else { return "" }
-        let sec = max(0, Int(d - referenceDate.timeIntervalSince1970))
-        let m = sec / 60, s = sec % 60
-        return String(format: "%d:%02d", m, s)
+    /// 定时截止时刻（仅在仍有效时返回）。Widget 用系统计时器样式据此自行走时，
+    /// 不必为每一秒生成时间线条目；区间起点用条目参考时间，保证 start <= end。
+    var timerEnd: Date? {
+        guard timerActive, let d = playback?.timerDeadline else { return nil }
+        return Date(timeIntervalSince1970: d)
     }
 
     /// 最近收听的其他电台（按收听时间倒序，排除当前正在播放的），供 Widget 底部小台标。

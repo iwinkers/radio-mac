@@ -2,7 +2,8 @@ import Foundation
 import AppKit
 
 /// 睡眠定时器：倒计时结束后停止电台，助眠场景使用。
-/// 短期会话行为，不做持久化；App 退出时定时器随进程销毁。
+/// 倒计时本身不跨重启恢复：deadline 仅在运行期写给 Widget 显示、并用于回前台按绝对时间校正；
+/// 正常退出会主动取消，异常残留的 deadline 由 PlaybackStore.reconcile 在下次启动清空。
 @MainActor
 final class SleepTimer: ObservableObject {
     static let shared = SleepTimer()

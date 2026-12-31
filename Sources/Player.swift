@@ -26,7 +26,9 @@ final class PlayerManager: ObservableObject {
     /// 缓冲判定为卡死的等待时长（秒）：超时仍未恢复才重试。
     private static let stallTimeout: TimeInterval = 6
     /// 暂停后保留播放项多久，再释放网络连接与解码资源（秒）。
-    private static let idleReleaseDelay: TimeInterval = 600
+    /// 取 3 分钟：短暂切走/接话可快速恢复，长时间暂停及时断开直播连接、降低后台耗电；
+    /// 释放后再继续会按当前台重新建立缓冲。
+    private static let idleReleaseDelay: TimeInterval = 180
     /// 长暂停资源释放任务；恢复播放/切台/停止时取消。
     private var idleReleaseTask: Task<Void, Never>?
     /// 音量滑杆连续拖动时的尾部落盘任务，避免每一帧都写 playback.json。
