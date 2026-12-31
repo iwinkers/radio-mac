@@ -148,7 +148,7 @@ enum SpotlightIndexer {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var status: StatusBarController?
     private var mainWindow: NSWindow?
-    private let appVersion = "1.16.39"
+    private let appVersion = "1.16.40"
 
     private static let frameKey = "mainWindowFrame"
 

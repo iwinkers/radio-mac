@@ -266,6 +266,8 @@ struct SidebarRow: View {
 }
 
 struct BrandHeader: View {
+    @EnvironmentObject private var store: RadioStore
+
     private var versionText: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "—"
@@ -286,8 +288,10 @@ struct BrandHeader: View {
             .focusable(false)
             .help("设置")
             VStack(alignment: .leading, spacing: 2) {
-                Text("少年先生的电台")
+                // 与会计助手一致按两行排版，避免窄侧边栏把名称截断成“少年先生的…”。
+                Text("少年先生的\n电台")
                     .font(.system(size: 19.5, weight: .semibold))
+                    .lineLimit(2)
                 HStack(spacing: 5) {
                     Button {
                         Updater.shared.checkForUpdates(interactive: true)
@@ -302,8 +306,33 @@ struct BrandHeader: View {
                     .help("检查更新")
                 }
             }
-            .frame(height: 40)
+            // 名称两行时整体自然撑高；仅保留与 40pt 品牌图标对齐的最小高度。
+            .frame(minHeight: 40)
             Spacer(minLength: 0)
+
+            // 与「少年先生的会计助手」品牌区右侧操作按钮同一位置与规格：
+            // 24×24 点击区、15pt medium 图标；刷新中替换为小菊花并禁用重复点击。
+            Button {
+                Task { await store.refreshAll() }
+            } label: {
+                Group {
+                    if store.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .disabled(store.isBusy)
+            .help(store.isBusy ? "正在刷新订阅与节目单…" : "刷新订阅与节目单")
+            .animation(.easeInOut(duration: 0.15), value: store.isBusy)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
