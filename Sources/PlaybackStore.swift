@@ -181,7 +181,7 @@ enum PlaybackStore {
 }
 
 /// Widget 刷新中继：主 App 在播放状态落盘后、reload 时间线前，
-/// 同步写出最新精简快照，让 Widget 直接命中当前/最近台，避免回退解码 13MB 全量 radio.json。
+/// 同步写出最新精简快照，让 Widget 直接命中当前/最近台，避免回退解码体积较大的全量 radio.json。
 /// Widget 扩展进程不注入 flushSnapshot（为 nil），仅主 App 调用 reload。
 enum WidgetRefreshRelay {
     /// 由 RadioStore 在主线程注入；仅在主线程调用。

@@ -11,6 +11,8 @@ enum RemoteEPGFetcher {
 
     /// 纯「时:分(:秒)」判定，远程节目单每条时间都会用到，静态复用。
     private static let hmOnlyRegex = try! NSRegularExpression(pattern: #"^\d{1,2}:\d{2}(:\d{2})?$"#)
+    /// 不带时分的横杠日期 yyyy-MM-dd。
+    private static let dashDateOnlyRegex = try! NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2}$"#)
 
     // MARK: 占位符
 
@@ -143,17 +145,26 @@ enum RemoteEPGFetcher {
     static func resolveTime(_ raw: String, dateStr: String, now: Date) -> Date? {
         let t = raw.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { return nil }
-        // 纯数字：epoch 时间戳（10 位秒，13 位毫秒）
-        if let n = Int64(t) {
-            if t.count == 13 { return Date(timeIntervalSince1970: Double(n) / 1000) }
-            return Date(timeIntervalSince1970: Double(n))
+        // epoch 仅限 10 位秒 / 13 位毫秒；否则 8 位 yyyyMMdd 这类纯日期会被误当成 1970 年的时间戳。
+        if let n = Int64(t), t.count == 10 || t.count == 13 {
+            return t.count == 13
+                ? Date(timeIntervalSince1970: Double(n) / 1000)
+                : Date(timeIntervalSince1970: Double(n))
         }
         // HH:MM（可带秒）
         if hmOnlyRegex.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil {
             return combine(hm: t, dateStr: dateStr, now: now)
         }
+        // 纯日期（无时分）：yyyyMMdd 或 yyyy-MM-dd，按当天 00:00 解析。
+        if isDateOnly(t), let d = parseDateOnly(t) { return d }
         // 其余交给通用解析（YYYYMMDDHHMMSS / ISO）
         return TimeParse.date(startRaw: t, stopRaw: nil, base: now).0
+    }
+
+    /// 是否为不带时分的纯日期串（8 位 yyyyMMdd 或 yyyy-MM-dd），避免把任意数字误送日期格式化器。
+    private static func isDateOnly(_ s: String) -> Bool {
+        if s.count == 8, Int(s) != nil { return true }
+        return dashDateOnlyRegex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
     }
 
     private static func combine(hm: String, dateStr: String, now: Date) -> Date? {

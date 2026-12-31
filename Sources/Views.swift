@@ -145,7 +145,6 @@ struct SidebarView: View {
                 SidebarRow(
                     symbol: tab.icon,
                     title: tab.title,
-                    count: count(for: tab),
                     isHighlighted: selection == tab,
                     isWindowKey: controlActiveState == .key
                 )
@@ -155,10 +154,6 @@ struct SidebarView: View {
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, 2, for: .scrollContent)
-    }
-
-    private func count(for tab: SidebarTab) -> Int {
-        0
     }
 
     private var searchField: some View {
@@ -243,7 +238,6 @@ struct ChipGlass: ViewModifier {
 struct SidebarRow: View {
     let symbol: String
     let title: String
-    var count: Int = 0
     var isHighlighted: Bool = false
     var isWindowKey: Bool = true
 
@@ -264,15 +258,6 @@ struct SidebarRow: View {
                 .font(.system(size: 15, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 6)
-            if count > 0 {
-                Text("\(count)")
-                    .font(.system(size: 12.5))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.secondary.opacity(0.16)))
-            }
         }
         .padding(.vertical, 7)
         .contentShape(Rectangle())
@@ -282,7 +267,7 @@ struct SidebarRow: View {
 struct BrandHeader: View {
     private var versionText: String {
         let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "1.6"
+        let short = info?["CFBundleShortVersionString"] as? String ?? "—"
         if let build = info?["CFBundleVersion"] as? String, !build.isEmpty {
             return "\(short) (\(build))"
         }
