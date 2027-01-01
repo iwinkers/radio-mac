@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import WidgetKit
+import OSLog
 
 /// 当前播放状态的轻量持久化，供桌面 Widget 跨进程读取。
 /// 独立于主快照 radio.json，避免影响既有解码链路。
@@ -71,7 +72,7 @@ enum PlaybackStore {
             try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
             try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
             syncSnapshotToContainer()
-            WidgetRefreshRelay.reload()
+            WidgetRefreshRelay.reload(reason: "launch-reconcile")
         }
     }
 
@@ -112,7 +113,7 @@ enum PlaybackStore {
         if Bundle.main.bundleIdentifier != widgetBundleID {
             try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
             try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
-            WidgetRefreshRelay.reload()
+            WidgetRefreshRelay.reload(reason: "playback-state")
         }
     }
 
@@ -131,7 +132,7 @@ enum PlaybackStore {
         if Bundle.main.bundleIdentifier != widgetBundleID {
             try? FileManager.default.createDirectory(at: containerDocs, withIntermediateDirectories: true)
             try? data.write(to: containerDocs.appendingPathComponent("playback.json"), options: .atomic)
-            WidgetRefreshRelay.reload()
+            WidgetRefreshRelay.reload(reason: "sleep-timer")
         }
     }
 
@@ -191,13 +192,27 @@ enum WidgetRefreshRelay {
     private static var pending: DispatchWorkItem?
     private static let coalesceInterval: TimeInterval = 0.35
 
+    /// 合并窗口内累计的请求次数与最后一次原因，实际 reload 时写一条日志，
+    /// 便于在“控制台”按 category=widget-refresh 核实唤醒频率与来源（起播/切台/定时/启动校正）。
+    private static var mergedRequestCount = 0
+    private static var lastReason = "-"
+    private static let log = Logger(subsystem: "com.youngmister.radio", category: "widget-refresh")
+
     /// 短时间内的多次请求（起播落盘后台标主色回填、连续切台、状态校正）合并为一次：
     /// 停顿后先写最新精简快照再 reload，减少 Widget 进程被反复唤醒与重复编码。
-    static func reload() {
+    /// 仅主 App 进程调用（Widget 扩展内有 bundleID 守卫，不会走到 reload）。
+    static func reload(reason: String) {
+        mergedRequestCount += 1
+        lastReason = reason
         pending?.cancel()
         let work = DispatchWorkItem {
+            let merged = mergedRequestCount
+            let finalReason = lastReason
+            mergedRequestCount = 0
+            lastReason = "-"
             flushSnapshot?()
             WidgetCenter.shared.reloadAllTimelines()
+            log.info("reloadAllTimelines reason=\(finalReason, privacy: .public) mergedRequests=\(merged, privacy: .public)")
         }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + coalesceInterval, execute: work)

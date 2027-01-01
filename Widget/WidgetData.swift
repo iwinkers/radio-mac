@@ -68,6 +68,13 @@ enum WidgetTimeParse {
 
 // MARK: - Widget 数据装载
 
+/// Widget 台标原始数据及其成品渲染缓存版本键。
+/// 源文件被主 App 压缩/重新下载并原子覆盖后，修改时间与大小变化，renderKey 随之失效。
+struct WidgetLogo {
+    let data: Data
+    let renderKey: String
+}
+
 struct WidgetData {
     /// 精简快照 widget.json（仅当前/最近收听台）。
     let snapshot: RadioSnapshot?
@@ -209,7 +216,8 @@ struct WidgetData {
     }
 
     /// Widget 进程内台标文件缓存：时间线每次刷新都会重复读取同一批小图，
-    /// 按文件路径缓存 Data，避免一次刷新内对多个台标反复磁盘 IO。数量限制在小组件实际展示规模内。
+    /// 按“文件路径+修改时间+大小”缓存 Data，避免一次刷新内对多个台标反复磁盘 IO；
+    /// 源文件被原子覆盖后修改时间/大小变化，不会误命中旧数据。数量限制在小组件实际展示规模内。
     private static let logoDataCache: NSCache<NSString, NSData> = {
         let cache = NSCache<NSString, NSData>()
         cache.countLimit = 60
@@ -218,9 +226,10 @@ struct WidgetData {
 
     /// 本地台标缓存（与主 App LogoCache 同一哈希规则）。
     /// 优先读 appex 容器内缓存；兜底经 getpwuid 取真实用户主目录，直读主 App 缓存目录（沙盒只读例外 `/`）。
-    func logoImage(for station: RadioStation) -> Data? {
-        guard let key = station.logo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : station.logo,
-              let url = URL(string: key) else { return nil }
+    /// 返回数据与成品位图缓存键（含源文件版本）；文件不存在或为空时返回 nil。
+    func logo(for station: RadioStation) -> WidgetLogo? {
+        let rawKey = station.logo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawKey.isEmpty, let url = URL(string: rawKey) else { return nil }
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
         let name = digest.compactMap { String(format: "%02x", $0) }.joined()
         var dirs = [
@@ -234,12 +243,17 @@ struct WidgetData {
         }
         for dir in dirs {
             let file = dir.appendingPathComponent(name)
-            let cacheKey = file.path as NSString
-            if let cached = Self.logoDataCache.object(forKey: cacheKey) { return cached as Data }
-            if let d = try? Data(contentsOf: file) {
-                Self.logoDataCache.setObject(d as NSData, forKey: cacheKey)
-                return d
+            let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            guard let mtime = values?.contentModificationDate,
+                  let size = values?.fileSize, size > 0 else { continue }
+            let version = "\(Int(mtime.timeIntervalSince1970))_\(size)"
+            let dataKey = "\(file.path)#\(version)" as NSString
+            if let cached = Self.logoDataCache.object(forKey: dataKey) {
+                return WidgetLogo(data: cached as Data, renderKey: "w1_256_\(name)_\(version)")
             }
+            guard let d = try? Data(contentsOf: file), !d.isEmpty else { continue }
+            Self.logoDataCache.setObject(d as NSData, forKey: dataKey)
+            return WidgetLogo(data: d, renderKey: "w1_256_\(name)_\(version)")
         }
         return nil
     }

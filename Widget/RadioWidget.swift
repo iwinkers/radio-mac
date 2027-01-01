@@ -1,6 +1,7 @@
 import WidgetKit
 import SwiftUI
 import AppKit
+import OSLog
 
 // MARK: - 颜色
 
@@ -27,15 +28,30 @@ struct RadioEntry: TimelineEntry {
 // MARK: - Provider
 
 struct RadioProvider: TimelineProvider {
+    /// Widget 时间线请求日志：用“控制台”App 按 subsystem=com.youngmister.radio、
+    /// category=widget-timeline 过滤，可核实系统/主 App 实际唤醒 Widget 的频率与是否走全量兜底。
+    private static let log = Logger(subsystem: "com.youngmister.radio", category: "widget-timeline")
+    private static let seqLock = NSLock()
+    private static var timelineSeq = 0
+
+    private static func nextSeq() -> Int {
+        seqLock.lock()
+        defer { seqLock.unlock() }
+        timelineSeq += 1
+        return timelineSeq
+    }
+
     func placeholder(in context: Context) -> RadioEntry {
         RadioEntry(date: Date(), data: WidgetData(snapshot: nil, full: nil, playback: nil))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (RadioEntry) -> Void) {
+        Self.log.debug("snapshot requested")
         completion(RadioEntry(date: Date(), data: WidgetData.load()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<RadioEntry>) -> Void) {
+        let seq = Self.nextSeq()
         let now = Date()
         let base = WidgetData.load()
         let horizon = now.addingTimeInterval(2 * 3600)
@@ -66,6 +82,7 @@ struct RadioProvider: TimelineProvider {
             return RadioEntry(date: d, data: data)
         }
         // 最晚 2 小时后由系统重新拉取，兜底日表跨天/解析缺失等没有明确边界的情况。
+        Self.log.info("timeline #\(seq, privacy: .public) entries=\(sortedDates.count, privacy: .public) fullFallback=\(base.full != nil, privacy: .public) hasCurrent=\(base.current != nil, privacy: .public) playing=\(base.isPlaying, privacy: .public) timer=\(base.timerActive, privacy: .public)")
         completion(Timeline(entries: Array(entries), policy: .after(horizon)))
     }
 }
@@ -73,18 +90,16 @@ struct RadioProvider: TimelineProvider {
 // MARK: - 台标
 
 struct LogoView: View {
-    let data: Data?
+    let logo: WidgetLogo?
     let name: String
     let size: CGFloat
-    /// 台标稳定标识（logo URL），用作预渲染位图缓存键；为空时不缓存。
-    var cacheKey: String? = nil
 
     /// Widget 进程内缓存正方形白底位图：时间线多次刷新/大小台标共用同一台标时，
-    /// 不再重复解码与离屏绘制。Widget 进程由系统按需回收，无需落盘。
+    /// 不再重复解码与离屏绘制。Widget 进程被系统回收后由磁盘成品缓存兜底。
     private static let renderCache = NSCache<NSString, NSImage>()
 
     var body: some View {
-        if let data, let img = Self.cachedSquareWhite(data, key: cacheKey) {
+        if let logo, let img = Self.cachedSquareWhite(logo) {
             // 预渲染正方形白底居中位图：横图不裁切，且绕开 Link 模板染色
             Image(nsImage: img)
                 .renderingMode(.original)
@@ -104,10 +119,21 @@ struct LogoView: View {
         }
     }
 
-    static func cachedSquareWhite(_ data: Data, key: String?) -> NSImage? {
-        if let key, let hit = renderCache.object(forKey: key as NSString) { return hit }
-        guard let out = squareWhite(data) else { return nil }
-        if let key { renderCache.setObject(out, forKey: key as NSString) }
+    static func cachedSquareWhite(_ logo: WidgetLogo) -> NSImage? {
+        let key = logo.renderKey as NSString
+        if let hit = renderCache.object(forKey: key) { return hit }
+        // 磁盘成品：Widget 扩展被 chronod 回收冷启后，直接读 256 小图，
+        // 省去原图（可能数百 KB、大分辨率）解码、缩放与白底离屏绘制。
+        if let disk = WidgetRenderDiskCache.image(forKey: logo.renderKey) {
+            renderCache.setObject(disk, forKey: key)
+            return disk
+        }
+        guard let out = squareWhite(logo.data) else { return nil }
+        renderCache.setObject(out, forKey: key)
+        // 成品已铺不透明白底，用 JPEG 压缩显著小于 PNG；编码在当前线程完成（256px 开销很小），仅文件 IO 进后台队列。
+        if let jpg = out.jpegData() {
+            WidgetRenderDiskCache.store(jpg, forKey: logo.renderKey)
+        }
         return out
     }
 
@@ -127,6 +153,94 @@ struct LogoView: View {
                  from: .zero, operation: .sourceOver, fraction: 1)
         out.unlockFocus()
         return out
+    }
+}
+
+/// Widget 台标成品位图磁盘缓存（appex 容器 Caches，系统可回收）。
+/// 每个台标仅在源文件版本变化时编码写入一次；总量/数量超上限按最旧修改时间 LRU 淘汰。
+enum WidgetRenderDiskCache {
+    private static let directory: URL? = {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = caches.appendingPathComponent("logo-render", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    private static let ioQueue = DispatchQueue(label: "com.youngmister.radio.widget.logocache", qos: .utility)
+    private static let maxFiles = 120
+    private static let maxBytes: Int64 = 30 * 1024 * 1024
+    private static let trimIntervalWrites = 16
+    private static var writesSinceTrim = 0
+
+    static func image(forKey key: String) -> NSImage? {
+        guard let url = fileURL(forKey: key),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return NSImage(data: data)
+    }
+
+    private static let fileExtension = "jpg"
+
+    static func store(_ png: Data, forKey key: String) {
+        ioQueue.async {
+            guard let dir = directory else { return }
+            let target = dir.appendingPathComponent("\(key).\(fileExtension)")
+            let tmp = dir.appendingPathComponent(".tmp-\(UUID().uuidString)")
+            do {
+                try png.write(to: tmp, options: .atomic)
+                try? FileManager.default.removeItem(at: target)
+                try FileManager.default.moveItem(at: tmp, to: target)
+            } catch {
+                try? FileManager.default.removeItem(at: tmp)
+                return
+            }
+            writesSinceTrim += 1
+            if writesSinceTrim >= trimIntervalWrites {
+                writesSinceTrim = 0
+                trimIfNeeded(dir)
+            }
+        }
+    }
+
+    private static func fileURL(forKey key: String) -> URL? {
+        // renderKey 仅含十六进制哈希、数字与下划线，可直接作文件名。
+        directory?.appendingPathComponent("\(key).\(fileExtension)")
+    }
+
+    private static func trimIfNeeded(_ dir: URL) {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }
+        var items: [(url: URL, mtime: Date, size: Int64)] = []
+        var total: Int64 = 0
+        for url in urls where url.pathExtension == fileExtension {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let size = Int64(values?.fileSize ?? 0)
+            total += size
+            items.append((url, values?.contentModificationDate ?? .distantPast, size))
+        }
+        var count = items.count
+        guard count > maxFiles || total > maxBytes else { return }
+        items.sort { $0.mtime < $1.mtime }
+        let targetCount = Int(Double(maxFiles) * 0.8)
+        let targetBytes = Int64(Double(maxBytes) * 0.8)
+        for item in items {
+            if count <= targetCount && total <= targetBytes { break }
+            try? FileManager.default.removeItem(at: item.url)
+            total -= item.size
+            count -= 1
+        }
+    }
+}
+
+private extension NSImage {
+    /// 编码为 JPEG（成品已铺不透明白底，无需 alpha）；0.85 质量下台标文字/边缘足够清晰，体积远小于 PNG。
+    func jpegData(compressionQuality: CGFloat = 0.85) -> Data? {
+        guard let tiff = tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .jpeg,
+                                  properties: [.compressionFactor: compressionQuality])
     }
 }
 
@@ -152,8 +266,7 @@ struct RadioWidgetView: View {
             }
             HStack(spacing: 12) {
                 if let station = data.current {
-                    LogoView(data: data.logoImage(for: station), name: station.name,
-                             size: 112, cacheKey: station.logo)
+                    LogoView(logo: data.logo(for: station), name: station.name, size: 112)
                         .id(station.id)
                     let prog = data.currentNext(for: station)
                     VStack(alignment: .leading, spacing: 8) {
@@ -191,7 +304,7 @@ struct RadioWidgetView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    LogoView(data: nil, name: "电台", size: 112)
+                    LogoView(logo: nil, name: "电台", size: 112)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("未在播放")
                             .font(.title3.weight(.semibold))
@@ -221,8 +334,7 @@ struct RadioWidgetView: View {
             ForEach(Array(data.recentStations.prefix(4))) { station in
                 Link(destination: URL(string: "youngmisterradio://play?id=\(station.id)")
                      ?? URL(string: "youngmisterradio://")!) {
-                    LogoView(data: data.logoImage(for: station), name: station.name,
-                             size: 32, cacheKey: station.logo)
+                    LogoView(logo: data.logo(for: station), name: station.name, size: 32)
                         .id(station.id)
                 }
                 .buttonStyle(.plain)
