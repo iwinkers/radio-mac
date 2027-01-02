@@ -90,8 +90,8 @@ enum PlaybackStore {
             let mainMtime = (try? fm.attributesOfItem(atPath: mainSnap.path)[.modificationDate] as? Date) ?? .distantFuture
             let targetMtime = (try? fm.attributesOfItem(atPath: target.path)[.modificationDate] as? Date) ?? .distantPast
             guard !fm.fileExists(atPath: target.path) || mainMtime > targetMtime else { continue }
-            try? fm.removeItem(at: target)
-            try? fm.copyItem(at: mainSnap, to: target)
+            // 原子替换：Widget 进程可能正在读该文件，先删后拷会留出缺文件/半截窗口。
+            try? AtomicFileCopy.replaceFile(at: target, withCopyOf: mainSnap)
         }
     }
 
@@ -216,5 +216,29 @@ enum WidgetRefreshRelay {
         }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + coalesceInterval, execute: work)
+    }
+}
+
+/// 跨进程快照文件的原子复制：先拷到目标同目录临时文件，再原子替换，
+/// 避免 Widget 进程在主 App“先删后拷”的窗口内读到缺文件或写了一半的 JSON。
+enum AtomicFileCopy {
+    static func replaceFile(at target: URL, withCopyOf source: URL,
+                            fileManager fm: FileManager = .default) throws {
+        let dir = target.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmp = dir.appendingPathComponent(
+            ".\(target.lastPathComponent).tmp-\(UUID().uuidString)")
+        do {
+            try fm.copyItem(at: source, to: tmp)
+            if fm.fileExists(atPath: target.path) {
+                // replaceItemAt 在同一卷内原子交换；目标存在时优先使用。
+                _ = try fm.replaceItemAt(target, withItemAt: tmp)
+            } else {
+                try fm.moveItem(at: tmp, to: target)
+            }
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
     }
 }

@@ -24,12 +24,24 @@ final class PlayerManager: ObservableObject {
     private var player: AVPlayer?
     private var statusObs: NSKeyValueObservation?
     private var stallObs: NSKeyValueObservation?
+    /// 播放器时间控制状态监听：仅靠 bufferEmpty 会漏掉“有少量缓冲但时钟不走”的假播放。
+    private var controlObs: NSKeyValueObservation?
     /// 缓冲卡死兜底任务：缓冲长时间不恢复时重建播放项。
     private var stallTask: DispatchWorkItem?
+    /// 调度停滞检查时记录的播放时钟（秒），到点据此判断时钟是否真的推进。
+    private var stallStartSeconds: Double?
+    /// 本次播放项是否已观察到播放时钟推进；用于区分首启缓冲与播放中断流。
+    private var playbackDidAdvance = false
+    /// 连续“停滞/假播放”重建次数；时钟真正推进后清零，避免对永不走时的源无限重建。
+    private var stallRetryCount = 0
     /// 同一台播放失败后的自动重试次数（最多重试一次，避免源不可用时死循环）。
     private var retryCount = 0
-    /// 缓冲判定为卡死的等待时长（秒）：超时仍未恢复才重试。
-    private static let stallTimeout: TimeInterval = 6
+    /// 已起播后中断流的卡死判定时长（秒）。
+    private static let stallTimeout: TimeInterval = 8
+    /// 首次建连/重建后的起播宽限（秒）：慢源冷启动可能需要十余秒，避免误杀。
+    private static let startupTimeout: TimeInterval = 15
+    /// 停滞类问题连续自动重建上限（原始播放之外最多一次）。
+    private static let maxStallRetries = 1
     /// 暂停后保留播放项多久，再释放网络连接与解码资源（秒）。
     /// 取 3 分钟：短暂切走/接话可快速恢复，长时间暂停及时断开直播连接、降低后台耗电；
     /// 释放后再继续会按当前台重新建立缓冲。
@@ -101,9 +113,13 @@ final class PlayerManager: ObservableObject {
             guard !Task.isCancelled, isPlaying, let player else { return }
             let itemFailed = player.currentItem?.status == .failed
             let bufferEmpty = player.currentItem?.isPlaybackBufferEmpty ?? true
-            if itemFailed || (player.rate == 0 && bufferEmpty) {
+            let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            let clockStuck = self.playbackDidAdvance && waiting
+            if itemFailed || (player.rate == 0 && bufferEmpty) || clockStuck {
                 AppLog.playback.notice("唤醒后直播连接未恢复，重建播放项")
                 retryCount = 0
+                stallRetryCount = 0
+                playbackDidAdvance = false
                 retryPlay()
             } else {
                 syncWithActualState()
@@ -159,7 +175,9 @@ final class PlayerManager: ObservableObject {
         guard player != nil, !isPlaying else { return }
         statusObs?.invalidate(); statusObs = nil
         stallObs?.invalidate(); stallObs = nil
+        controlObs?.invalidate(); controlObs = nil
         cancelStallCheck()
+        playbackDidAdvance = false
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
@@ -174,6 +192,9 @@ final class PlayerManager: ObservableObject {
             return
         }
         retryCount = 0
+        stallRetryCount = 0
+        playbackDidAdvance = false
+        stallStartSeconds = nil
         lastFailureDate = nil
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
@@ -208,14 +229,19 @@ final class PlayerManager: ObservableObject {
         }
     }
 
-    /// 观察 item 状态：失败或缓冲卡死时自动重建重试一次，仍失败再报错。
+    /// 观察 item/player 状态：失败、缓冲空、时间控制等待且播放时钟长期不推进时自动重建。
     private func observe(item: AVPlayerItem) {
+        statusObs?.invalidate()
+        stallObs?.invalidate()
+        controlObs?.invalidate()
+
         statusObs = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self else { return }
                 if item.status == .failed {
                     self.cancelStallCheck()
-                    AppLog.playback.error("播放项失败：\(item.error?.localizedDescription ?? "未知错误", privacy: .public)")
+                    let code = (item.error as? AVError)?.code.rawValue ?? -1
+                    AppLog.playback.error("播放项失败 code=\(code, privacy: .public) \(item.error?.localizedDescription ?? "未知错误", privacy: .public)｜\(self.currentLogDesc, privacy: .public)")
                     if self.retryCount < 1 {
                         self.retryCount += 1
                         AppLog.playback.notice("第 \(self.retryCount) 次自动重建播放项")
@@ -226,12 +252,11 @@ final class PlayerManager: ObservableObject {
                     }
                 } else {
                     self.error = nil
-                    // 新播放项成功就绪后恢复自动重试预算：否则一次卡顿重试后 retryCount 永久为 1，
-                    // 长时间收听中再次断流将无法自愈。
-                    if item.status == .readyToPlay {
-                        if self.retryCount != 0 {
-                            self.retryCount = 0
-                        }
+                    // 新播放项成功就绪后恢复“失败重建”预算：否则一次失败重试后 retryCount 永久为 1，
+                    // 长时间收听中再次断流将无法自愈。注意 readyToPlay 不代表时钟已推进，
+                    // 停滞重建预算 stallRetryCount 只在时钟真正走起来后清零。
+                    if item.status == .readyToPlay, self.retryCount != 0 {
+                        self.retryCount = 0
                         self.lastFailureDate = nil
                     }
                 }
@@ -240,35 +265,95 @@ final class PlayerManager: ObservableObject {
         stallObs = item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self else { return }
+                // 空缓冲只负责安排检查；是否真卡死由到点时的时钟推进裁决，
+                // 缓冲在空/非空间抖动时不立即取消，避免漏判“有少量数据但不走时”的假播放。
                 if item.isPlaybackBufferEmpty {
                     self.scheduleStallCheck(item: item)
-                } else {
-                    self.cancelStallCheck()
+                }
+            }
+        }
+        if let player {
+            controlObs = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    // waiting（含 waitingToMinimizeStalls）与自称 playing 都安排一次时钟裁决；
+                    // 正常走时会在检查回调里取消，不产生重建。
+                    if p.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                        || p.timeControlStatus == .playing {
+                        self.scheduleStallCheck(item: item)
+                    }
                 }
             }
         }
     }
 
-    /// 缓冲进入空状态后挂一个延迟判定；超时仍卡住则重建播放项。
+    /// 安排一次停滞裁决：首启给更长宽限；到点若播放时钟几乎未推进且处于等待/无速率/空缓冲，则重建。
     private func scheduleStallCheck(item: AVPlayerItem) {
-        cancelStallCheck()
+        // 已有待执行检查时保留最初的起算时钟与阈值，不被连续 KVO 抖动反复延后。
+        guard stallTask == nil else { return }
+        let threshold = playbackDidAdvance ? Self.stallTimeout : Self.startupTimeout
+        let startSeconds = CMTimeGetSeconds(item.currentTime())
+        stallStartSeconds = startSeconds.isFinite ? startSeconds : nil
+
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor in
-                guard let self, self.isPlaying, self.retryCount < 1 else { return }
-                if item.isPlaybackBufferEmpty || self.player?.rate == 0 {
-                    self.retryCount += 1
-                    AppLog.playback.notice("缓冲卡死 \(Self.stallTimeout, privacy: .public)s，重建播放项")
-                    self.retryPlay()
+                guard let self, self.isPlaying,
+                      self.player?.currentItem === item else { return }
+
+                let nowSeconds = CMTimeGetSeconds(item.currentTime())
+                let moved: Bool = {
+                    guard let start = self.stallStartSeconds, nowSeconds.isFinite else { return false }
+                    return nowSeconds - start > 0.5
+                }()
+
+                if moved {
+                    // 时钟在推进：只是缓冲抖动或慢起播，确认已出声并清零连续停滞计数。
+                    self.playbackDidAdvance = true
+                    self.stallRetryCount = 0
+                    self.cancelStallCheck()
+                    return
                 }
+
+                let waiting = self.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                let noRate = (self.player?.rate ?? 0) <= 0.01
+                let empty = item.isPlaybackBufferEmpty
+
+                // 状态不支持判死（例如正常暂停之外的中间态）：再给一个短观察窗，避免误杀慢源。
+                guard waiting || noRate || empty else {
+                    self.stallTask = nil
+                    self.scheduleStallCheck(item: item)
+                    return
+                }
+
+                guard self.stallRetryCount < Self.maxStallRetries else {
+                    AppLog.playback.error("连续重建后播放时钟仍不推进，停止自动重试｜\(self.currentLogDesc, privacy: .public)")
+                    self.error = "该电台长时间无响应，可能是源不兼容或已失效，请换一台或稍后再试"
+                    self.markPlaybackFailed()
+                    self.cancelStallCheck()
+                    return
+                }
+
+                self.stallRetryCount += 1
+                self.playbackDidAdvance = false
+                AppLog.playback.notice("播放停滞 \(Int(threshold), privacy: .public)s（waiting=\(waiting, privacy: .public) empty=\(empty, privacy: .public) rate=\(self.player?.rate ?? -1, privacy: .public)），第 \(self.stallRetryCount, privacy: .public) 次重建｜\(self.currentLogDesc, privacy: .public)")
+                self.retryPlay()
             }
         }
         stallTask = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.stallTimeout, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + threshold, execute: work)
     }
 
     private func cancelStallCheck() {
         stallTask?.cancel()
         stallTask = nil
+        stallStartSeconds = nil
+    }
+
+    /// 日志用的当前台定位信息（id/host/名称），便于区分源站与具体电台。
+    private var currentLogDesc: String {
+        guard let st = current else { return "station=nil" }
+        let host = URL(string: st.url)?.host ?? "-"
+        return "id=\(st.id) host=\(host) name=\(st.name)"
     }
 
     /// 用当前选中台重建播放项重试一次。
@@ -276,7 +361,10 @@ final class PlayerManager: ObservableObject {
         guard let st = current, let url = URL(string: st.url) else { return }
         statusObs?.invalidate()
         stallObs?.invalidate()
+        controlObs?.invalidate()
         cancelStallCheck()
+        // 重建后重新给予完整起播宽限；stallRetryCount 不在此清零，连续重建上限由裁决逻辑控制。
+        playbackDidAdvance = false
         let item = AVPlayerItem(url: url)
         let p = AVPlayer(playerItem: item)
         p.volume = volume
@@ -359,7 +447,11 @@ final class PlayerManager: ObservableObject {
         statusObs = nil
         stallObs?.invalidate()
         stallObs = nil
+        controlObs?.invalidate()
+        controlObs = nil
         cancelStallCheck()
+        playbackDidAdvance = false
+        stallRetryCount = 0
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil

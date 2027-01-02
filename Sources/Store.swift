@@ -952,7 +952,7 @@ final class RadioStore: ObservableObject {
             return (cached.cur, cached.next)
         }
 
-        let list = programs(for: station)
+        let list = overnightExtendedInstances(programs(for: station))
         var cur: ProgramItem?
         var next: ProgramItem?
         for p in list {
@@ -971,6 +971,31 @@ final class RadioStore: ObservableObject {
             nextCache.removeValue(forKey: station.id)
         }
         return (cur, next)
+    }
+
+    /// 为跨午夜的纯时分日表补一份“前一天实例”。
+    /// programs(for:) 统一把 HH:mm 挂载到当天，凌晨 0 点后昨晚开播、今天凌晨结束的档
+    /// 会被挂到当天夜里（start 在未来），导致 currentNext 找不到正在播出的它。
+    /// 这里把跨过零点的日表档整体回退一天生成昨日副本；绝对时间（XMLTV/ISO/epoch）不复制。
+    /// 昨日副本的开始时间恒在过去，不会被选为“下一档”，仅可能在凌晨命中当前档。
+    private func overnightExtendedInstances(_ list: [ProgramItem]) -> [ProgramItem] {
+        let cal = Calendar.current
+        var extra: [ProgramItem] = []
+        for p in list {
+            guard let start = p.start, let stop = p.stop,
+                  ProgramTimeFormat.isDailyTimeOnly(p.startRaw),
+                  ProgramTimeFormat.isDailyTimeOnly(p.stopRaw),
+                  !cal.isDate(stop, inSameDayAs: start),
+                  let yesterdayStart = cal.date(byAdding: .day, value: -1, to: start),
+                  let yesterdayStop = cal.date(byAdding: .day, value: -1, to: stop) else { continue }
+            extra.append(ProgramItem(
+                start: yesterdayStart, stop: yesterdayStop, title: p.title,
+                startRaw: p.startRaw, stopRaw: p.stopRaw))
+        }
+        guard !extra.isEmpty else { return list }
+        return (list + extra).sorted {
+            ($0.start ?? .distantPast) < ($1.start ?? .distantPast)
+        }
     }
 
     private func hostName(_ url: String) -> String {
@@ -1004,8 +1029,7 @@ private func writeSnapshotsToDisk(_ snap: RadioSnapshot, _ widget: RadioSnapshot
             return Date().timeIntervalSince(backupDate) >= snapshotBackupInterval
         }()
         if shouldBackup {
-            try? fm.removeItem(at: backupURL)
-            try? fm.copyItem(at: mainURL, to: backupURL)
+            try? AtomicFileCopy.replaceFile(at: backupURL, withCopyOf: mainURL, fileManager: fm)
         }
 
         write(full, mainURL, atomic: true)
@@ -1019,8 +1043,7 @@ private func writeSnapshotsToDisk(_ snap: RadioSnapshot, _ widget: RadioSnapshot
         }()
         if shouldSyncContainer {
             try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
-            try? fm.removeItem(at: containerFullURL)
-            try? fm.copyItem(at: mainURL, to: containerFullURL)
+            try? AtomicFileCopy.replaceFile(at: containerFullURL, withCopyOf: mainURL, fileManager: fm)
         }
     }
     if let mini = try? JSONEncoder().encode(widget) {

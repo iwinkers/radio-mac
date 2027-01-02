@@ -64,8 +64,32 @@ enum TimeParse {
             if hmRegex.firstMatch(in: t, range: whole) != nil { return hmDate(t, base: base) }
             return iso.date(from: t)
         }
-        return (resolve(startRaw), resolve(stopRaw))
+        let start = resolve(startRaw)
+        var stop = resolve(stopRaw)
+        // 纯时分日表跨午夜（如 23:00–01:00）：结束按当天挂载会早于开始，顺延一天。
+        // 仅当两端都是无日期的 HH:mm 且严格倒退时处理；XMLTV/ISO/epoch 自带日期，不受影响。
+        // 24:00 已在 hmDate 归一为次日 00:00，此时 stop > start，不会重复加天。
+        if let sRaw = startRaw, let eRaw = stopRaw,
+           ProgramTimeFormat.isDailyTimeOnly(sRaw),
+           ProgramTimeFormat.isDailyTimeOnly(eRaw),
+           let s = start, let e = stop, e < s {
+            stop = Calendar.current.date(byAdding: .day, value: 1, to: e)
+        }
+        return (start, stop)
     }
+}
+
+// MARK: - 相对地址补全
+
+/// 按订阅清单的基础 URL 补全相对引用（流地址、台标、EPG、节目接口）。
+/// 已是绝对地址或无法构造 URL 时原样返回，避免破坏自定义协议（rtmp/mms 等）流。
+func RadioResolveURL(_ raw: String, relativeTo base: URL?) -> String {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, let base else { return raw }
+    if let absolute = URL(string: value, relativeTo: base)?.absoluteURL {
+        return absolute.absoluteString
+    }
+    return raw
 }
 
 // MARK: - 列表解析
@@ -94,13 +118,31 @@ enum ListParser {
         else if url.lowercased().hasSuffix(".asx") { fmt = "asx" }
         else { fmt = "m3u" }
 
+        let parsed: (stations: [RadioStation], defaultEpg: String, fresh: [String])
         switch fmt {
-        case "pls": return parsePLS(trimmed, subId: subId)
-        case "xspf": return parseXSPF(trimmed, subId: subId)
-        case "asx": return parseASX(trimmed, subId: subId)
-        case "json": return parseJSON(trimmed, subId: subId)
-        default: return parseM3U(trimmed, subId: subId)
+        case "pls": parsed = parsePLS(trimmed, subId: subId)
+        case "xspf": parsed = parseXSPF(trimmed, subId: subId)
+        case "asx": parsed = parseASX(trimmed, subId: subId)
+        case "json": parsed = parseJSON(trimmed, subId: subId)
+        default: parsed = parseM3U(trimmed, subId: subId)
         }
+
+        // 统一按订阅地址补全相对 URL：部分源（如 cooltv）大量使用 /api/stream、/proxy 路径，
+        // 不补 host 时 AVPlayer 会直接 unsupported URL。id 已在各解析器内基于原始串生成，这里不改，
+        // 以保持收藏/最近/EPG 的稳定关联。
+        let base = URL(string: url)
+        let stations = parsed.stations.map { station -> RadioStation in
+            var s = station
+            s.url = RadioResolveURL(s.url, relativeTo: base)
+            s.logo = RadioResolveURL(s.logo, relativeTo: base)
+            if var schema = s.epgSchema, !schema.url.isEmpty {
+                schema.url = RadioResolveURL(schema.url, relativeTo: base)
+                s.epgSchema = schema
+            }
+            return s
+        }
+        let defaultEpg = RadioResolveURL(parsed.defaultEpg, relativeTo: base)
+        return (stations, defaultEpg, parsed.fresh)
     }
 
     // --- M3U ---

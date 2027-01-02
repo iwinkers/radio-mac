@@ -58,7 +58,16 @@ enum WidgetTimeParse {
             if t.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression) != nil { return hmDate(t, base: base) }
             return iso.date(from: t)
         }
-        return (resolve(startRaw), resolve(stopRaw))
+        let start = resolve(startRaw)
+        var stop = resolve(stopRaw)
+        // 与主 App 同口径：纯时分日表跨午夜（23:00–01:00）时把结束顺延一天。
+        if let sRaw = startRaw, let eRaw = stopRaw,
+           ProgramTimeFormat.isDailyTimeOnly(sRaw),
+           ProgramTimeFormat.isDailyTimeOnly(eRaw),
+           let s = start, let e = stop, e < s {
+            stop = Calendar.current.date(byAdding: .day, value: 1, to: e)
+        }
+        return (start, stop)
     }
 
     static func normalizeName(_ s: String) -> String {
@@ -203,9 +212,28 @@ struct WidgetData {
     func currentNext(for station: RadioStation) -> (cur: ProgramItem?, next: ProgramItem?) {
         let list = programs(for: station)
         let now = referenceDate
+        let cal = Calendar.current
+
+        // 凌晨补一份“前一天”的跨夜日表实例（与主 App 同口径）：
+        // 当天挂载会把昨晚 23:00 开播的档放到未来，导致 Widget 不显示正在播出的节目。
+        var ordered = list
+        for p in list {
+            guard let s = p.start, let e = p.stop,
+                  ProgramTimeFormat.isDailyTimeOnly(p.startRaw),
+                  ProgramTimeFormat.isDailyTimeOnly(p.stopRaw),
+                  !cal.isDate(e, inSameDayAs: s),
+                  let ys = cal.date(byAdding: .day, value: -1, to: s),
+                  let ye = cal.date(byAdding: .day, value: -1, to: e) else { continue }
+            ordered.append(ProgramItem(start: ys, stop: ye, title: p.title,
+                                       startRaw: p.startRaw, stopRaw: p.stopRaw))
+        }
+        if ordered.count != list.count {
+            ordered.sort { ($0.start ?? .distantPast) < ($1.start ?? .distantPast) }
+        }
+
         var cur: ProgramItem?
         var next: ProgramItem?
-        for p in list {
+        for p in ordered {
             if let start = p.start, start <= now {
                 if let stop = p.stop, stop > now { cur = p }
             } else if next == nil, let start = p.start, start > now {
